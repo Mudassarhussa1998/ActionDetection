@@ -10,6 +10,13 @@ The model extends FuseMamba-VD (dual-branch VideoMamba + Gated Class Token Fusio
 | 3 Model + training | done (code) | [docs/phase3_training.md](docs/phase3_training.md) |
 | 4 Eval + real-time | not started | |
 
+## Run everything (one command)
+
+```bash
+py -3.11 run_all.py
+```
+Or double-click `RUN_ALL.bat` on Windows. It updates the code with `git pull`, sets up the environment, prepares the data (Phase 2), then benchmarks, trains and tests the model (Phase 3), and writes `logs/summary.txt`. Add `--ablations` to also train the baselines. It is safe to re-run at any time: it resumes where it stopped.
+
 ## Run on the training server (Windows, Quadro P4000)
 
 One-time: install [Git for Windows](https://git-scm.com/download/win), Python 3.11 (tick "Add to PATH") and the latest NVIDIA driver.
