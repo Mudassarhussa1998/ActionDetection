@@ -113,6 +113,40 @@ def step_install(args) -> None:
     run([PY, "-m", "pip", "install", "-e", "."])
 
 
+_IMPORT_TEST = """
+import importlib, sys
+bad = []
+for m in ("numpy", "pandas", "cv2", "torch", "ultralytics"):
+    try:
+        importlib.import_module(m)
+    except Exception as e:
+        bad.append(f"{m}: {e}")
+print("\\n".join(bad) if bad else "all libraries load OK")
+sys.exit(1 if bad else 0)
+"""
+
+
+def preflight() -> None:
+    """Fail early (with a fix) if the OS blocks the installed libraries, e.g. Windows Smart App Control."""
+    out = subprocess.run([str(PY), "-c", _IMPORT_TEST], cwd=ROOT, capture_output=True, text=True)
+    text = (out.stdout + out.stderr).strip()
+    log(text)
+    if out.returncode == 0:
+        return
+    if "Application Control" in text:
+        log("""
+STOP: Windows is blocking the Python libraries' DLL files ("An Application Control policy has blocked this file").
+This is Windows Smart App Control (or a company WDAC policy), not a problem with the code. Fix ONE of:
+  A) Personal PC: Windows Security -> App & browser control -> Smart App Control settings -> Off.
+     (Note: on most Windows 11 versions it can't be switched back on without resetting Windows.)
+  B) Company-managed PC: ask IT to allow Python packages in this folder.
+  C) Use WSL2 Ubuntu instead (not affected): see docs/phase2_setup.md, section 1.
+Then run this script again; everything already downloaded is kept.""")
+    else:
+        log("Some libraries failed to import (see above). Re-run with --steps install to repair.")
+    sys.exit(1)
+
+
 def step_check(args) -> None:
     rc = run([PY, "scripts/check_env.py"], check=False)
     if rc != 0 and str(args.device) != "cpu":
@@ -163,10 +197,11 @@ def main() -> None:
         step_install(args)
     elif not PY.exists():
         sys.exit("no .venv yet: run with the 'install' step first")
+    if "download" in steps:
+        step_download(args)  # pure Python, works even when the DLL check below fails
+    preflight()
     if "check" in steps:
         step_check(args)
-    if "download" in steps:
-        step_download(args)
 
     # the remaining steps run inside the venv's python, with a config that skips missing datasets
     cfg = enabled_config()

@@ -12,6 +12,16 @@ import shutil
 import sys
 
 
+APP_CONTROL_HELP = """
+Windows is blocking Python library DLLs ("An Application Control policy has blocked this file").
+This is Smart App Control or a company WDAC policy, not a bug in the code. Options:
+  A) Personal PC: Windows Security -> App & browser control -> Smart App Control settings -> Off,
+     then run the script again.
+  B) Company-managed PC: ask IT to allow the project folder / Python packages.
+  C) Use WSL2 (Ubuntu): Linux libraries are not checked by Windows App Control. See docs/phase2_setup.md.
+"""
+
+
 def main() -> int:
     print(f"python   {sys.version.split()[0]}  ({platform.platform()})")
     ok = True
@@ -20,13 +30,17 @@ def main() -> int:
     except ImportError:
         print("torch    NOT INSTALLED")
         return 1
+    except OSError as e:  # Windows Smart App Control / WDAC blocking DLLs
+        print(f"torch    BLOCKED: {e}")
+        print(APP_CONTROL_HELP)
+        return 1
     print(f"torch    {torch.__version__}  cuda build {torch.version.cuda}")
     for mod in ("torchvision", "cv2", "ultralytics", "pandas", "yaml"):
         try:
             m = __import__(mod)
             print(f"{mod:<8} {getattr(m, '__version__', 'ok')}")
-        except ImportError:
-            print(f"{mod:<8} MISSING")
+        except ImportError as e:
+            print(f"{mod:<8} {'BLOCKED by Windows Application Control' if 'Application Control' in str(e) else 'MISSING'}")
             ok = False
     print(f"ffmpeg   {'found' if shutil.which('ffmpeg') else 'not found (optional)'}")
 

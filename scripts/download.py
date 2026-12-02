@@ -9,6 +9,7 @@ Everything goes to data/raw/<name>/. Already-downloaded files are skipped.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -87,17 +88,32 @@ def urfall() -> None:
     print(f"\n[urfall] -> {dest}")
 
 
+def _kaggle_cmd() -> list[str] | None:
+    """kaggle CLI from this venv (it is not on PATH when the venv isn't activated), else from PATH."""
+    here = Path(sys.executable).parent
+    for name in ("kaggle.exe", "kaggle"):
+        if (here / name).exists():
+            return [str(here / name)]
+    found = shutil.which("kaggle")
+    return [found] if found else None
+
+
 def rlvs() -> None:
     dest = RAW / "RLVS"
     if dest.exists() and any(dest.rglob("*.mp4")):
         print(f"[rlvs] already present: {dest}")
         return
-    if shutil.which("kaggle") is None:
-        print("[rlvs] `kaggle` CLI not found: pip install kaggle, put your API token in ~/.kaggle/kaggle.json,\n"
-              f"       or download manually from https://www.kaggle.com/datasets/{RLVS_KAGGLE} -> {dest}")
+    cmd = _kaggle_cmd()
+    token_dir = Path.home() / ".kaggle"
+    has_token = (token_dir / "kaggle.json").exists() or (token_dir / "access_token").exists() \
+        or bool(os.environ.get("KAGGLE_API_TOKEN") or os.environ.get("KAGGLE_KEY"))
+    if cmd is None or not has_token:
+        print("[rlvs] needs a Kaggle API token: kaggle.com -> Settings -> API -> Create New Token,\n"
+              f"       save the downloaded kaggle.json as {token_dir / 'kaggle.json'} and run again,\n"
+              f"       or download manually from https://www.kaggle.com/datasets/{RLVS_KAGGLE} and unzip into {dest}")
         return
     dest.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["kaggle", "datasets", "download", "-d", RLVS_KAGGLE, "-p", str(dest), "--unzip"], check=True)
+    subprocess.run(cmd + ["datasets", "download", "-d", RLVS_KAGGLE, "-p", str(dest), "--unzip"], check=True)
     print(f"[rlvs] -> {dest}")
 
 
