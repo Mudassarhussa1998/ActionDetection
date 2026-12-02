@@ -1,0 +1,9 @@
+# Install PyTorch first for your CUDA version (see docs/phase2_setup.md), then: pip install -r requirements.txt
+numpy>=1.26
+opencv-python-headless>=4.9
+pandas>=2.1
+pyyaml>=6.0
+tqdm>=4.66
+ultralytics>=8.4      # YOLOv8-pose + ByteTrack (tested with 8.4.225)
+pytest>=8.0
+kaggle>=1.6           # optional: RLVS download

@@ -1,0 +1,71 @@
+# Phase 2 data pipeline config. All paths are relative to the project root.
+seed: 42
+
+paths:
+  raw: data/raw            # downloaded datasets, one folder each (untouched)
+  frames: data/frames      # extracted JPEG frames: <frames>/<dataset>/<video_id>/000001.jpg
+  pose: data/pose          # pose/track npz:       <pose>/<dataset>/<video_id>.npz
+  manifests: data/manifests
+
+classes: [normal, violence, fall]   # index = label id
+
+# Per-dataset adapters (src/actiondet/data/adapters.py). Disable any you don't have yet.
+datasets:
+  rwf2000:
+    enabled: true
+    root: data/raw/RWF-2000          # expects train/{Fight,NonFight}, val/{Fight,NonFight}
+  rlvs:
+    enabled: true
+    root: data/raw/RLVS              # expects (any depth) Violence/*.mp4, NonViolence/*.mp4
+    test_ratio: 0.2                  # no official split -> seeded stratified 80/20 (paper: 800/200 per class)
+  surv:
+    enabled: true
+    root: data/raw/fight-detection-surv-dataset   # fight/, noFight/
+    test_ratio: 0.2                  # no official split -> 120/30 per class like the paper
+  vioperu:
+    enabled: true
+    root: data/raw/VioPeru           # train/{Fight,NonFight}, val/{Fight,NonFight}, false_positives_validation/
+    include_false_positive_set: true # 87 extra non-violent clips -> separate "fp_eval" split, never trained on
+  urfall:
+    enabled: true
+    root: data/raw/urfall            # fall-NN-cam0.mp4, adl-NN-cam0.mp4, urfall-cam0-falls.csv
+    test_ratio: 0.2                  # split by subject sequence number
+    context_sec: 0.5                 # context kept before/after the labelled "falling" frames
+    min_normal_sec: 1.0              # pre-fall standing part becomes a "normal" segment if at least this long
+  le2i:
+    enabled: false                   # host/format unverified; enable after download (see docs/phase2_setup.md)
+    root: data/raw/Le2i
+    test_ratio: 0.2
+    context_sec: 0.5
+
+split:
+  val_ratio: 0.1          # carved from train, grouped by source video/subject
+
+dedup:
+  frames_per_video: 8     # frames hashed per video
+  hamming_threshold: 6    # dHash (64-bit) distance; pairs at or below this are flagged as near-duplicates
+  min_matching_frames: 3  # a pair is flagged if at least this many frames match
+
+frames:
+  short_side: 256         # resize so the shorter side is 256 px (keeps aspect)
+  max_fps: 15             # downsample to <=15 fps (16-frame window at 15 fps ~ 1.1 s)
+  jpeg_quality: 90
+  workers: 16
+
+pose:
+  model: yolov8s-pose.pt  # ultralytics weights, auto-downloaded on first run
+  imgsz: 640
+  conf: 0.25
+  tracker: bytetrack.yaml
+  max_persons: 20         # persons stored per frame (sorted by box area)
+  device: 0               # GPU index, or "cpu"
+  half: false             # Pascal (P4000) has slow FP16 -> keep false
+
+clip:                     # used by the PyTorch Dataset
+  num_frames: 16
+  temporal_sampling: window   # window = fixed stride like real-time use; uniform = spread over clip (paper)
+  frame_stride: 2             # window mode: 16 frames x stride 2 at 15 fps ~ 2.1 s
+  size: 160
+  max_persons: 4          # top-K tracks fed to the pose branch
+  crop_margin: 0.15       # margin around the union box of people (paper's cropping)
+  min_kpt_conf: 0.2
