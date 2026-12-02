@@ -7,7 +7,7 @@ The model extends FuseMamba-VD (dual-branch VideoMamba + Gated Class Token Fusio
 |---|---|---|
 | 1 Research | done | [docs/phase1_research.md](docs/phase1_research.md) |
 | 2 Data pipeline | done | [docs/phase2_setup.md](docs/phase2_setup.md) |
-| 3 Model + training | not started | |
+| 3 Model + training | done (code) | [docs/phase3_training.md](docs/phase3_training.md) |
 | 4 Eval + real-time | not started | |
 
 ## Run on the training server (Windows, Quadro P4000)
@@ -26,7 +26,13 @@ To update after new commits:
 git pull
 python run_phase2.py
 ```
-Every step is resumable, so finished work is skipped. Data, the virtual env and logs are never committed (see `.gitignore`).
+Every step is resumable, so finished work is skipped.
+
+Phase 3 (training), after Phase 2 has finished:
+```bash
+py -3.11 run_phase3.py --steps check,benchmark   # measure speed/memory on this GPU first
+py -3.11 run_phase3.py                           # train + test (resumable)
+``` Data, the virtual env and logs are never committed (see `.gitignore`).
 
 ## Layout
 
@@ -39,6 +45,12 @@ src/actiondet/data/
   dedup.py                   cross-dataset near-duplicate check
   pose.py                    YOLOv8-pose + ByteTrack -> data/pose/*.npz
   dataset.py                 PyTorch ClipDataset, balanced sampler, class weights
-scripts/  check_env.py  download.py  visualize_sample.py
+src/actiondet/models/
+  ssm.py                     bidirectional Mamba + selective scan (CUDA or pure PyTorch)
+  videomamba.py              RGB branch, pose branch, VideoMamba weight loader
+  fusion.py                  GCTF + FuseMambaPose (modes rgb_pose / rgb_rgb / rgb / pose)
+src/actiondet/train.py       training / evaluation loop
+configs/train_*.yaml         proposed model + ablations
+scripts/  check_env.py  download.py  visualize_sample.py  benchmark.py
 tests/    synthetic end-to-end tests (pytest -q)
 ```

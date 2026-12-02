@@ -1,0 +1,37 @@
+# FuseMamba-Pose, VideoMamba-Tiny RGB branch + pose branch. Sized for an 8 GB Pascal GPU (Quadro P4000).
+data_config: configs/data.yaml
+seed: 42
+output_dir: runs/rgb_pose_tiny
+
+model:
+  mode: rgb_pose              # rgb_pose | rgb_rgb (paper) | rgb | pose
+  rgb_size: tiny              # tiny (192, 24 layers) | small (384, 24) | middle (576, 32)
+  pretrained: videomamba_t16_k400_f16_res224.pth   # auto-downloaded from huggingface OpenGVLab/VideoMamba
+  pose_dim: 128
+  pose_depth: 24              # equal depth -> one GCTF gate per layer, as in the paper
+  drop_path: 0.1
+  fc_drop: 0.5
+  grad_checkpoint: true       # required for the PyTorch scan to fit in 8 GB
+  scan_backend: auto          # auto | cuda (mamba_ssm, sm_70+) | torch (any GPU / CPU)
+  tubelet: 1
+
+train:
+  epochs: 30
+  warmup_epochs: 3
+  batch_size: 4
+  accum_steps: 4              # effective batch 16 (paper: 16)
+  lr_backbone: 3.0e-5         # pretrained RGB weights
+  lr_new: 3.0e-4              # pose branch, GCTF, head (random init)
+  min_lr: 1.0e-6
+  weight_decay: 0.05
+  label_smoothing: 0.1
+  clip_grad: 5.0
+  amp: auto                   # auto = fp16 only on GPUs with tensor cores (cc >= 7.0); off on Pascal
+  balanced_sampler: true
+  num_workers: 6
+  eval_every: 1
+  eval_views: 1               # temporal views averaged during per-epoch validation
+  test_views: 4               # temporal views averaged for the final test (paper: 4 segments)
+  select_metric: macro_f1     # best checkpoint selection on val
+  early_stop_patience: 8
+  log_every: 20

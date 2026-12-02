@@ -40,21 +40,26 @@ def _read_meta(path: str) -> dict:
 
 
 def sample_indices(n_avail: int, start: int, end: int, T: int, mode: str, stride: int,
-                   train: bool, rng: np.random.Generator) -> np.ndarray:
-    """Pick T frame indices inside [start, end) (end exclusive, clipped to n_avail)."""
+                   train: bool, rng: np.random.Generator, view: tuple[int, int] = (0, 1)) -> np.ndarray:
+    """Pick T frame indices inside [start, end) (end exclusive, clipped to n_avail).
+    view=(v, V): in eval, the v-th of V evenly spaced temporal views (V=1 -> centre)."""
     end = min(end, n_avail)
     start = min(max(0, start), max(0, end - 1))
     length = max(1, end - start)
+    v, V = view
     if mode == "window":
         span = (T - 1) * stride + 1
         if length >= span:
-            off = rng.integers(0, length - span + 1) if train else (length - span) // 2
+            if train:
+                off = rng.integers(0, length - span + 1)
+            else:
+                off = (length - span) // 2 if V == 1 else int(round(v * (length - span) / (V - 1)))
             idx = start + off + np.arange(T) * stride
         else:  # segment shorter than the window -> spread over what exists
             idx = start + np.linspace(0, length - 1, T)
     elif mode == "uniform":
         seg = length / T
-        jitter = rng.random(T) if train else np.full(T, 0.5)
+        jitter = rng.random(T) if train else np.full(T, (v + 0.5) / V)
         idx = start + (np.arange(T) + jitter) * seg
     else:
         raise ValueError(f"unknown temporal_sampling {mode}")
@@ -63,7 +68,8 @@ def sample_indices(n_avail: int, start: int, end: int, T: int, mode: str, stride
 
 class ClipDataset(Dataset):
     def __init__(self, cfg: dict, splits: str | list[str], train: bool, manifest: pd.DataFrame | None = None,
-                 require_pose: bool = False):
+                 require_pose: bool = False, view: tuple[int, int] = (0, 1)):
+        self.view = view
         self.cfg = cfg
         cc = cfg["clip"]
         self.T = int(cc["num_frames"])
@@ -167,7 +173,7 @@ class ClipDataset(Dataset):
             raise RuntimeError(f"no frames for {r.sample_id}")
         start = int(math.floor(r.start_sec * fps)) if r.end_sec > 0 else 0
         end = int(math.ceil(r.end_sec * fps)) if r.end_sec > 0 else n
-        idx = sample_indices(n, start, end, self.T, self.mode, self.stride, self.train, rng)
+        idx = sample_indices(n, start, end, self.T, self.mode, self.stride, self.train, rng, self.view)
 
         pose = self._load_pose(r)
         if pose is not None and len(pose[0]) != n:

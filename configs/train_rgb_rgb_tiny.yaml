@@ -1,0 +1,8 @@
+# Paper reproduction at Tiny size: spatial-first RGB branch -> temporal-first RGB branch via GCTF (FuseMamba-VD).
+base: configs/train_rgb_pose_tiny.yaml
+output_dir: runs/rgb_rgb_tiny
+model:
+  mode: rgb_rgb
+train:
+  batch_size: 2
+  accum_steps: 8

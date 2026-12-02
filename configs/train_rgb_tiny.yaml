@@ -1,0 +1,5 @@
+# Ablation: RGB-only VideoMamba-Tiny (no pose branch, no fusion).
+base: configs/train_rgb_pose_tiny.yaml
+output_dir: runs/rgb_tiny
+model:
+  mode: rgb
