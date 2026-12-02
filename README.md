@@ -17,14 +17,14 @@ One-time: install [Git for Windows](https://git-scm.com/download/win), Python 3.
 ```bash
 git clone https://github.com/<your-account>/ActionDetection.git
 cd ActionDetection
-python run_phase2.py
+py -3.11 run_phase2.py
 ```
 `run_phase2.py` creates `.venv`, installs PyTorch for the GPU, downloads the public datasets and runs the whole data pipeline. Logs go to `logs/`.
 
 To update after new commits:
 ```bash
 git pull
-python run_phase2.py
+py -3.11 run_phase2.py
 ```
 Every step is resumable, so finished work is skipped.
 
@@ -32,7 +32,8 @@ Phase 3 (training), after Phase 2 has finished:
 ```bash
 py -3.11 run_phase3.py --steps check,benchmark   # measure speed/memory on this GPU first
 py -3.11 run_phase3.py                           # train + test (resumable)
-``` Data, the virtual env and logs are never committed (see `.gitignore`).
+```
+Data, the virtual env, weights, runs and logs are never committed (see `.gitignore`).
 
 ## Layout
 
