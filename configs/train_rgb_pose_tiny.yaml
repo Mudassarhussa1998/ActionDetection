@@ -34,4 +34,4 @@ train:
   test_views: 4               # temporal views averaged for the final test (paper: 4 segments)
   select_metric: macro_f1     # best checkpoint selection on val
   early_stop_patience: 8
-  log_every: 20
+  log_every: 10               # batches between progress lines

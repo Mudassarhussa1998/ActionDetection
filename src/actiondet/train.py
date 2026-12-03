@@ -219,6 +219,8 @@ def _train(cfg: dict, out_dir: Path, eval_only: bool, ckpt_path: str | None, max
         opt.zero_grad(set_to_none=True)
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
+        log.info("epoch %d/%d started: %d batches of %d clips (first batch can take a minute: workers start)",
+                 epoch, int(tc["epochs"]) - 1, len(loader), int(tc["batch_size"]))
         for it, batch in enumerate(loader):
             batch = to_device(batch, device)
             with torch.autocast(device.type, dtype=adtype, enabled=adtype is not None):
@@ -234,13 +236,13 @@ def _train(cfg: dict, out_dir: Path, eval_only: bool, ckpt_path: str | None, max
                 (scaler.step(opt), scaler.update()) if scaler else opt.step()
                 opt.zero_grad(set_to_none=True)
                 step += 1
-                if step % int(tc.get("log_every", 20)) == 0:
-                    el = time.time() - t0
-                    log.info("ep %d step %d/%d loss %.4f lr %.2e | %.2f clips/s | eta epoch %.0f min", epoch,
-                             step, total, run_loss / n_seen, lr, n_seen / el,
-                             (len(loader) * len(batch["label"]) - n_seen) / max(n_seen / el, 1e-9) / 60)
                 if max_steps and step >= max_steps:
                     break
+            if it == 0 or (it + 1) % int(tc.get("log_every", 10)) == 0 or it + 1 == len(loader):
+                el = time.time() - t0
+                log.info("ep %d batch %d/%d | step %d/%d | loss %.4f | %.2f clips/s | epoch eta %.1f min", epoch,
+                         it + 1, len(loader), step, total, run_loss / n_seen, n_seen / el,
+                         (len(loader) - it - 1) * el / (it + 1) / 60)
         train_loss = run_loss / max(1, n_seen)
         row = {"epoch": epoch, "train_loss": round(train_loss, 5), "lr": opt.param_groups[0]["lr"],
                "epoch_min": round((time.time() - t0) / 60, 2),
