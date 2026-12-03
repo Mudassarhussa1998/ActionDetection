@@ -16,8 +16,8 @@ model:
   tubelet: 1
 
 train:
-  epochs: 30
-  warmup_epochs: 3
+  epochs: 15                  # 1.9k train clips (with RLVS): ~85 min per epoch on the P4000
+  warmup_epochs: 2
   batch_size: 4
   accum_steps: 4              # effective batch 16 (paper: 16)
   lr_backbone: 3.0e-5         # pretrained RGB weights
@@ -34,5 +34,5 @@ train:
   eval_views: 1               # temporal views averaged during per-epoch validation
   test_views: 4               # temporal views averaged for the final test (paper: 4 segments)
   select_metric: macro_f1     # best checkpoint selection on val
-  early_stop_patience: 8
+  early_stop_patience: 5
   log_every: 10               # batches between progress lines
