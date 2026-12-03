@@ -116,3 +116,41 @@ def test_resample_alignment(tmp_path):
     write_video(p, 75, 25, 64, 48, 0)
     ks = [k for k, _ in frames_mod.iter_resampled(str(p), None, 25.0, 15.0)]
     assert ks == list(range(len(ks))) and len(ks) == 45
+
+
+def test_dedup_cross_dataset_only(env, tmp_path, monkeypatch):
+    """A copy of a test video inside ANOTHER dataset's train split is flagged; a same-dataset copy is not
+    (fixed CCTV cameras make same-dataset recordings look alike)."""
+    import shutil
+    import sys
+
+    import yaml
+
+    from actiondet.data import dedup
+
+    cfg, _ = env
+    man = Path(cfg["paths"]["manifests"])
+    df = build_manifest(cfg)
+    write_manifest(df, man)
+    root = Path(cfg["paths"]["frames"])
+    for r in frames_mod.unique_videos(df).itertuples():
+        crop = (int(r.crop_x0), int(r.crop_x1)) if r.crop_x0 >= 0 else None
+        frames_mod.extract_one(r.video_path, str(frames_mod.video_frame_dir(root, r.dataset, r.video_id)), crop,
+                               64, 15, 90)
+    un = pd.read_csv(man / "all_unfiltered.csv")
+    src = un[(un.dataset == "surv") & (un.split == "test")].iloc[0]
+    rows = []
+    for ds, vid in (("urfall", "copy_cross"), ("surv", "copy_within")):
+        shutil.copytree(frames_mod.video_frame_dir(root, "surv", src.video_id), frames_mod.video_frame_dir(root, ds, vid))
+        rows.append({**src.to_dict(), "dataset": ds, "video_id": vid, "split": "train", "group": f"{ds}/{vid}",
+                     "video_path": f"{src.video_path}?{vid}", "sample_id": f"{ds}/{vid}#0"})
+    pd.concat([un, pd.DataFrame(rows)]).to_csv(man / "all_unfiltered.csv", index=False)
+    cfg_file = tmp_path / "data.yaml"
+    cfg_file.write_text(yaml.safe_dump({k: v for k, v in cfg.items() if not k.startswith("_")}))
+    monkeypatch.setattr(sys, "argv", ["dedup", "--config", str(cfg_file), "--write-exclude"])
+    dedup.main()
+    excl = [ln for ln in (man / "exclude.txt").read_text().splitlines() if ln and not ln.startswith("#")]
+    pairs = pd.read_csv(man / "dedup_pairs.csv")
+    assert excl == [src.group]
+    assert set(pairs.ref_group) == {"urfall/copy_cross"}
+    (man / "exclude.txt").unlink()

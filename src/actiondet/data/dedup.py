@@ -6,8 +6,13 @@ Hashes `dedup.frames_per_video` frames per video with a 64-bit difference hash (
 (test, train/val) video pair where at least `min_matching_frames` test frames have a train frame within
 `hamming_threshold` bits. Also checks flipped frames. Run after frames.py (uses the extracted JPEGs).
 
-Writes <manifests>/dedup_pairs.csv for manual review. With --write-exclude, the TEST side group of every
-flagged pair is appended to <manifests>/exclude.txt; then re-run manifest.py, which drops those groups.
+By default only pairs from DIFFERENT datasets are compared (the leakage FuseMamba-VD guards against when
+merging datasets). Within one dataset, fixed CCTV cameras make different recordings share the same background,
+which a frame hash cannot tell apart from a copy; official splits are trusted there. Add a dataset name to
+`dedup.within_datasets` to also check inside it (useful for scraped YouTube sets with seeded splits).
+
+Writes <manifests>/dedup_pairs.csv for review. With --write-exclude, <manifests>/exclude.txt is REWRITTEN with
+the TEST side group of every flagged pair; then re-run manifest.py, which drops those groups.
 """
 from __future__ import annotations
 
@@ -60,7 +65,9 @@ def main() -> None:
     dc = cfg["dedup"]
     k, thr, min_match = int(dc["frames_per_video"]), int(dc["hamming_threshold"]), int(dc["min_matching_frames"])
     man_dir = resolve(cfg["paths"]["manifests"])
-    df = pd.read_csv(man_dir / "all.csv")
+    src = man_dir / "all_unfiltered.csv"
+    df = pd.read_csv(src if src.exists() else man_dir / "all.csv")
+    within = set(dc.get("within_datasets", []) or [])
     frames_root = resolve(cfg["paths"]["frames"])
 
     vids = unique_videos(df).merge(df.drop_duplicates(["dataset", "video_id"])[["dataset", "video_id", "split", "group"]])
@@ -89,20 +96,20 @@ def main() -> None:
                 n_match = int(close[:, ref_owner == owner].any(1).sum())
                 best[owner] = max(best.get(owner, 0), n_match)
         for owner, n_match in best.items():
+            a, b = vids.loc[ti], vids.loc[owner]
+            if a.dataset == b.dataset and a.dataset not in within:
+                continue
             if n_match >= min_match:
-                a, b = vids.loc[ti], vids.loc[owner]
                 pairs.append({"test_group": a.group, "test_video": a.video_path, "ref_group": b.group,
                               "ref_video": b.video_path, "ref_split": b.split, "matching_frames": n_match})
     out = pd.DataFrame(pairs)
     out.to_csv(man_dir / "dedup_pairs.csv", index=False)
     log.info("%d suspicious test/train pairs -> %s (review them!)", len(out), man_dir / "dedup_pairs.csv")
-    if args.write_exclude and len(out):
+    if args.write_exclude:
         excl = man_dir / "exclude.txt"
-        old = set(excl.read_text().split()) if excl.exists() else set()
-        new = sorted(set(out["test_group"]) - old)
-        with open(excl, "a") as f:
-            f.writelines(g + "\n" for g in new)
-        log.info("appended %d test groups to %s; now re-run: python -m actiondet.data.manifest", len(new), excl)
+        groups = sorted(set(out["test_group"])) if len(out) else []
+        excl.write_text("# written by dedup.py --write-exclude\n" + "".join(g + "\n" for g in groups))
+        log.info("wrote %d test groups to %s; now re-run: python -m actiondet.data.manifest", len(groups), excl)
 
 
 if __name__ == "__main__":

@@ -80,14 +80,6 @@ def build_manifest(cfg: dict) -> pd.DataFrame:
     df.loc[seg, "end_sec"] = df.loc[seg, ["end_sec", "duration"]].min(axis=1)
     df = df[~seg | (df["end_sec"] - df["start_sec"] > 0.2)]
 
-    # exclusions from dedup review
-    excl_file = resolve(cfg["paths"]["manifests"]) / "exclude.txt"
-    if excl_file.exists():
-        excl = {ln.strip() for ln in excl_file.read_text().splitlines() if ln.strip() and not ln.startswith("#")}
-        before = len(df)
-        df = df[~df["group"].isin(excl)]
-        log.info("excluded %d samples listed in %s", before - len(df), excl_file)
-
     # grouped, label-stratified val split carved out of train
     train = df[df["split"] == "train"]
     g_label = train.groupby("group")["label"].agg(lambda s: s.mode().iloc[0]).to_dict()
@@ -100,6 +92,16 @@ def build_manifest(cfg: dict) -> pd.DataFrame:
     df["sample_id"] = df["dataset"] + "/" + df["video_id"] + "#" + seg_idx.astype(str)
     df = df[COLUMNS].sort_values(["dataset", "split", "video_id", "start_sec"]).reset_index(drop=True)
     check_no_leakage(df)
+    unfiltered = df.copy()
+
+    # exclusions from the duplicate check (test-side groups only, so train/val are unaffected)
+    excl_file = resolve(cfg["paths"]["manifests"]) / "exclude.txt"
+    if excl_file.exists():
+        excl = {ln.strip() for ln in excl_file.read_text().splitlines() if ln.strip() and not ln.startswith("#")}
+        before = len(df)
+        df = df[~df["group"].isin(excl)].reset_index(drop=True)
+        log.info("excluded %d samples listed in %s", before - len(df), excl_file)
+    df.attrs["unfiltered"] = unfiltered  # written as all_unfiltered.csv; dedup.py works from it
     return df
 
 
@@ -115,6 +117,8 @@ def check_no_leakage(df: pd.DataFrame) -> None:
 def write_manifest(df: pd.DataFrame, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_dir / "all.csv", index=False)
+    if "unfiltered" in df.attrs:
+        df.attrs["unfiltered"].to_csv(out_dir / "all_unfiltered.csv", index=False)
     for split in ("train", "val", "test", "fp_eval"):
         df[df["split"] == split].to_csv(out_dir / f"{split}.csv", index=False)
     stats = df.pivot_table(index=["dataset", "split"], columns="label", values="sample_id",

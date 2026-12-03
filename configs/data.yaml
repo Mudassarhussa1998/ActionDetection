@@ -45,6 +45,7 @@ dedup:
   frames_per_video: 8     # frames hashed per video
   hamming_threshold: 6    # dHash (64-bit) distance; pairs at or below this are flagged as near-duplicates
   min_matching_frames: 3  # a pair is flagged if at least this many frames match
+  within_datasets: []     # also check inside these datasets (default: only across datasets)
 
 frames:
   short_side: 256         # resize so the shorter side is 256 px (keeps aspect)
