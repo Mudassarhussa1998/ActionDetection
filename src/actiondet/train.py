@@ -88,6 +88,8 @@ def param_groups(model, tc: dict):
             continue
         pretrained = n.startswith(("rgb.", "rgb_t.")) and not n.startswith("rgb.head")
         lr = tc["lr_backbone"] if pretrained else tc["lr_new"]
+        if n.endswith("gates") and tc.get("lr_gate"):  # GCTF gates: weak, noisy gradient -> own (higher) lr
+            lr = tc["lr_gate"]
         wd = 0.0 if n in no_wd else tc["weight_decay"]
         groups.setdefault((lr, wd), []).append(p)
     return [{"params": ps, "lr": lr, "base_lr": lr, "weight_decay": wd} for (lr, wd), ps in groups.items()]

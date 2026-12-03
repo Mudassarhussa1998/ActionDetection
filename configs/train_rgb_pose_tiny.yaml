@@ -22,6 +22,7 @@ train:
   accum_steps: 4              # effective batch 16 (paper: 16)
   lr_backbone: 3.0e-5         # pretrained RGB weights
   lr_new: 3.0e-4              # pose branch, GCTF, head (random init)
+  lr_gate: 3.0e-3             # GCTF gates (10x; at 3e-4 they stayed at 0.50 in the first run)
   min_lr: 1.0e-6
   weight_decay: 0.05
   label_smoothing: 0.1
