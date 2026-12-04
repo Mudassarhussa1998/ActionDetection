@@ -66,12 +66,11 @@ def sample_indices(n_avail: int, start: int, end: int, T: int, mode: str, stride
     return np.clip(np.floor(idx).astype(int), start, end - 1)
 
 
-class ClipDataset(Dataset):
-    def __init__(self, cfg: dict, splits: str | list[str], train: bool, manifest: pd.DataFrame | None = None,
-                 require_pose: bool = False, view: tuple[int, int] = (0, 1)):
-        self.view = view
-        self.cfg = cfg
-        cc = cfg["clip"]
+class ClipOps:
+    """Clip preprocessing shared by the training Dataset and real-time inference (same crop, same pose encoding)."""
+
+    def __init__(self, clip_cfg: dict):
+        cc = clip_cfg
         self.T = int(cc["num_frames"])
         self.S = int(cc["size"])
         self.K = int(cc["max_persons"])
@@ -79,32 +78,37 @@ class ClipDataset(Dataset):
         self.min_kc = float(cc["min_kpt_conf"])
         self.mode = cc.get("temporal_sampling", "window")
         self.stride = int(cc.get("frame_stride", 2))
-        self.train = train
-        self.require_pose = require_pose
-        self.frames_root = resolve(cfg["paths"]["frames"])
-        self.pose_root = resolve(cfg["paths"]["pose"])
-        if manifest is None:
-            manifest = pd.read_csv(resolve(cfg["paths"]["manifests"]) / "all.csv")
-        splits = [splits] if isinstance(splits, str) else list(splits)
-        self.df = manifest[manifest["split"].isin(splits)].reset_index(drop=True)
-        self.classes = list(cfg["classes"])
 
-    def __len__(self) -> int:
-        return len(self.df)
+    def to_video_tensor(self, clip: np.ndarray) -> torch.Tensor:
+        """[T, S, S, 3] RGB float in [0, 1] -> normalised [3, T, S, S]."""
+        clip = (clip - MEAN) / STD
+        return torch.from_numpy(np.ascontiguousarray(clip.transpose(3, 0, 1, 2), dtype=np.float32))
 
-    # ------------------------------------------------------------------ helpers
-    def _rng(self) -> np.random.Generator:
-        # per-worker RNG derived from torch's seed (set by DataLoader + worker_init / generator)
-        return np.random.default_rng(torch.initial_seed() % 2**32 + int(torch.randint(0, 2**31, (1,))))
+    def encode_pose(self, kp: np.ndarray, mask: np.ndarray, box: np.ndarray, flip: bool = False) -> np.ndarray:
+        """Keypoints of the selected tracks -> crop coordinates in [-1, 1], low-confidence / absent zeroed."""
+        kp = kp.copy()
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        xy = kp[..., :2]
+        xy[..., 0] = (xy[..., 0] - box[0]) / bw * 2 - 1
+        xy[..., 1] = (xy[..., 1] - box[1]) / bh * 2 - 1
+        kp[kp[..., 2] < self.min_kc] = 0.0
+        kp[~mask] = 0.0
+        if flip:
+            kp = kp[:, :, FLIP_PERM]
+            kp[..., 0] = np.where(kp[..., 2] > 0, -kp[..., 0], 0.0)
+        return kp
 
-    def _load_pose(self, r) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-        f = pose_file(self.pose_root, r.dataset, r.video_id)
-        if not f.exists():
-            if self.require_pose:
-                raise FileNotFoundError(f)
-            return None
-        z = np.load(f)
-        return z["kpts"].astype(np.float32), z["boxes"].astype(np.float32), z["track_ids"]
+    def build_eval_inputs(self, frames_rgb: list[np.ndarray], kpts: np.ndarray, boxes: np.ndarray,
+                          tids: np.ndarray) -> dict:
+        """Model inputs for T frames (RGB uint8, any size) and their pose arrays [T, P, ...] (no augmentation)."""
+        h, w = frames_rgb[0].shape[:2]
+        idx = np.arange(len(frames_rgb))
+        box = self._union_box(boxes, idx, w / h)
+        clip = np.stack([self._crop(f, box) for f in frames_rgb]).astype(np.float32) / 255.0
+        kp, mask = self._select_tracks(kpts, boxes, tids, idx)
+        return {"video": self.to_video_tensor(clip), "pose": torch.from_numpy(self.encode_pose(kp, mask, box)),
+                "pose_mask": torch.from_numpy(mask), "box": box}
+
 
     def _union_box(self, boxes: np.ndarray | None, idx: np.ndarray, aspect: float) -> np.ndarray:
         """Union of person boxes over the sampled frames (normalised), squared in pixels, with margin."""
@@ -162,6 +166,40 @@ class ClipDataset(Dataset):
                     mask[t, slot] = True
         return out, mask
 
+
+class ClipDataset(ClipOps, Dataset):
+    def __init__(self, cfg: dict, splits: str | list[str], train: bool, manifest: pd.DataFrame | None = None,
+                 require_pose: bool = False, view: tuple[int, int] = (0, 1)):
+        ClipOps.__init__(self, cfg["clip"])
+        self.view = view
+        self.cfg = cfg
+        self.train = train
+        self.require_pose = require_pose
+        self.frames_root = resolve(cfg["paths"]["frames"])
+        self.pose_root = resolve(cfg["paths"]["pose"])
+        if manifest is None:
+            manifest = pd.read_csv(resolve(cfg["paths"]["manifests"]) / "all.csv")
+        splits = [splits] if isinstance(splits, str) else list(splits)
+        self.df = manifest[manifest["split"].isin(splits)].reset_index(drop=True)
+        self.classes = list(cfg["classes"])
+
+    def __len__(self) -> int:
+        return len(self.df)
+
+    # ------------------------------------------------------------------ helpers
+    def _rng(self) -> np.random.Generator:
+        # per-worker RNG derived from torch's seed (set by DataLoader + worker_init / generator)
+        return np.random.default_rng(torch.initial_seed() % 2**32 + int(torch.randint(0, 2**31, (1,))))
+
+    def _load_pose(self, r) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        f = pose_file(self.pose_root, r.dataset, r.video_id)
+        if not f.exists():
+            if self.require_pose:
+                raise FileNotFoundError(f)
+            return None
+        z = np.load(f)
+        return z["kpts"].astype(np.float32), z["boxes"].astype(np.float32), z["track_ids"]
+
     # ------------------------------------------------------------------ main
     def __getitem__(self, i: int) -> dict:
         r = self.df.iloc[i]
@@ -195,21 +233,11 @@ class ClipDataset(Dataset):
             clip = self._photometric(clip, rng)
         if flip:
             clip = clip[:, :, ::-1]
-        clip = (clip - MEAN) / STD
-        video = torch.from_numpy(np.ascontiguousarray(clip.transpose(3, 0, 1, 2)))
+        video = self.to_video_tensor(clip)
 
         if pose is not None:
             kp, mask = self._select_tracks(*pose, idx)
-            bw, bh = box[2] - box[0], box[3] - box[1]
-            xy = kp[..., :2]
-            xy[..., 0] = (xy[..., 0] - box[0]) / bw * 2 - 1
-            xy[..., 1] = (xy[..., 1] - box[1]) / bh * 2 - 1
-            low = kp[..., 2] < self.min_kc
-            kp[low] = 0.0
-            kp[~mask] = 0.0
-            if flip:
-                kp = kp[:, :, FLIP_PERM]
-                kp[..., 0] = np.where(kp[..., 2] > 0, -kp[..., 0], 0.0)
+            kp = self.encode_pose(kp, mask, box, flip)
         else:
             kp = np.zeros((self.T, self.K, N_KPT, 3), np.float32)
             mask = np.zeros((self.T, self.K), bool)

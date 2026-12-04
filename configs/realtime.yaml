@@ -1,0 +1,31 @@
+# Real-time detector settings (python -m actiondet.realtime). Tuned for precision: no alert unless sure.
+run: runs/rgb_pose_tiny        # trained model (best.pt) + thresholds.json from `python -m actiondet.evaluate`
+infer_every: 5                 # frames between model calls (15 fps -> 3 windows per second)
+
+thresholds:                    # null = use the calibrated value from <run>/thresholds.json
+  violence: null
+  fall: null
+
+confirm:                       # consecutive positive windows needed before an alert (5 frames apart)
+  violence: 3                  # ~1 s of agreement on top of the 2 s window
+  fall: 2
+  cooldown_sec: 10             # same alert not repeated within this time
+
+fall_pose_only: false          # true = alert on the pose rule alone (upright -> lying) even if the model disagrees
+
+rules:
+  forget_sec: 2.0              # drop a track not seen for this long
+  # fall check: torso angle from vertical (deg) or box width/height
+  upright_angle: 30
+  fall_angle: 60
+  fall_aspect: 1.2
+  fall_window_sec: 3.0         # the person must have been upright within this time
+  # violence check: >= 2 people whose centres are closer than violence_close x body height
+  violence_close: 1.2
+  violence_min_frac: 0.3       # ...in at least this fraction of the window's frames
+  # running: centre speed in body heights per second over run_window_sec (walking ~0.7, running > 2)
+  run_speed: 1.8
+  run_window_sec: 1.0
+  # loitering: in view longer than loiter_sec (inside loiter_zone if set: polygon, normalised x,y in [0, 1])
+  loiter_sec: 30
+  loiter_zone: null            # e.g. [[0.1, 0.5], [0.6, 0.5], [0.6, 1.0], [0.1, 1.0]]

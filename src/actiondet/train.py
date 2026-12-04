@@ -140,6 +140,7 @@ def evaluate(model, data_cfg: dict, split: str, tc: dict, device, views: int, ad
     res = summarize(cm, classes)
     res["confusion"] = cm.tolist()
     res["_pred"] = dict(zip(ids, pred.tolist()))
+    res["_probs"] = dict(zip(ids, torch.softmax(logits_sum / views, 1).numpy().tolist()))
     return res
 
 
@@ -290,6 +291,7 @@ def final_test(model, data_cfg, tc, device, adtype, out_dir: Path) -> dict:
         if res is None:
             continue
         preds = res.pop("_pred")
+        res.pop("_probs", None)
         if split == "fp_eval":  # all clips are non-violent: report the false-alarm rate
             normal = data_cfg["classes"].index("normal")
             res = {"n": res["n"], "false_positive_rate": float(np.mean([p != normal for p in preds.values()]))}
