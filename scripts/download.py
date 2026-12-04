@@ -85,26 +85,39 @@ def kaggle_cmd() -> list[str]:
     return [found]
 
 
-def kaggle_folder(ref: str, prefix: str, dest: Path) -> int:
-    """Download only the files under `prefix` from a Kaggle dataset (e.g. UBI-Fights annotation CSVs)."""
+def kaggle_files(ref: str, names: list[str], dest: Path, workers: int = 8) -> int:
+    """Download single files from a Kaggle dataset by name, in parallel (e.g. UBI-Fights annotation CSVs)."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from kaggle.api.kaggle_api_extended import KaggleApi
 
     api = KaggleApi()
     api.authenticate()
-    names, token = [], None
-    while True:
-        res = api.dataset_list_files(ref, page_token=token, page_size=200)
-        names += [f.name for f in res.files if f.name.startswith(prefix)]
-        token = getattr(res, "next_page_token", None) or getattr(res, "nextPageToken", None)
-        if not token:
-            break
     dest.mkdir(parents=True, exist_ok=True)
-    for i, n in enumerate(names):
-        if not (dest / Path(n).name).exists():
-            api.dataset_download_file(ref, n, path=str(dest), quiet=True)
-        if (i + 1) % 100 == 0:
-            print(f"  {i + 1}/{len(names)}", flush=True)
-    return len(names)
+
+    def one(n: str) -> bool:
+        if (dest / Path(n).name).exists():
+            return True
+        for _ in range(3):
+            try:
+                api.dataset_download_file(ref, n, path=str(dest), quiet=True)
+                z = dest / (Path(n).name + ".zip")   # some files arrive zipped
+                if z.exists():
+                    with zipfile.ZipFile(z) as zz:
+                        zz.extractall(dest)
+                    z.unlink()
+                return True
+            except Exception:  # noqa: BLE001 (missing file or transient error)
+                time.sleep(2)
+        return False
+
+    ok = 0
+    with ThreadPoolExecutor(workers) as ex:
+        for i, r in enumerate(ex.map(one, names)):
+            ok += r
+            if (i + 1) % 100 == 0:
+                print(f"  {i + 1}/{len(names)} ({ok} ok)", flush=True)
+    return ok
 
 
 def main() -> None:
@@ -124,7 +137,9 @@ def main() -> None:
         dest = raw / folder
         if name == "ubifights" and (dest / ".done").exists() and not (dest / "annotation" / ".done").exists():
             # the video copy has no frame labels; a second Kaggle copy has them (per-frame 0/1 CSV)
-            n = kaggle_folder("kathmapriyan/ubi-fights", "UBI_FIGHTS/annotation/", dest / "annotation")
+            stems = sorted(p.stem for p in dest.rglob("*.mp4"))
+            n = kaggle_files("kathmapriyan/ubi-fights", [f"UBI_FIGHTS/annotation/{s}.csv" for s in stems],
+                             dest / "annotation")
             (dest / "annotation" / ".done").write_text(f"{n} files from kathmapriyan/ubi-fights\n")
             print(f"[ubifights] {n} annotation files -> {dest / 'annotation'}", flush=True)
         if (dest / ".done").exists():
