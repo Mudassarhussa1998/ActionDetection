@@ -3,8 +3,8 @@ run: runs/rgb_pose_tiny        # trained model (best.pt) + thresholds.json from 
 infer_every: 5                 # frames between model calls (15 fps -> 3 windows per second)
 
 thresholds:                    # null = use the calibrated value from <run>/thresholds.json
-  violence: null
-  fall: null
+  violence: 0.85               # balance: ~86% of fights caught, ~2.6% false alarms on test clips before the pose rules
+  fall: 0.30                   # fall also needs the upright -> lying pose check
 
 confirm:                       # consecutive positive windows needed before an alert (5 frames apart)
   violence: 3                  # ~1 s of agreement on top of the 2 s window

@@ -102,7 +102,7 @@ class Detector:
         pc = self.data_cfg["pose"]
         self.pc = pc
         self.yolo = YOLO(pc["model"])
-        self.yolo_device = rcfg.get("pose_device", 0 if device.type == "cuda" else "cpu")
+        self.yolo_device = rcfg.get("pose_device", {"cuda": 0, "mps": "mps"}.get(device.type, "cpu"))
         self.clf = Classifier(model, device, asynchronous)
 
     def _thresholds(self, run_dir: Path) -> dict:
@@ -139,11 +139,19 @@ class Detector:
         i_src, k, t_start, last_keep = -1, 0, time.time(), -1e9
         loop_times = deque(maxlen=30)
         infer_every = int(self.rc["infer_every"])
+        fails = 0
         try:
             while True:
                 ok, frame = cap.read()
-                if not ok:
+                if not ok or frame is None:
+                    fails += 1
+                    if live and fails < 100:   # cameras often return empty frames while warming up
+                        time.sleep(0.05)
+                        continue
+                    if live:
+                        log.error("camera returned no frames (is another app using it? try --source 1)")
                     break
+                fails = 0
                 i_src += 1
                 now = time.time()
                 if live:  # keep frames by wall clock
@@ -223,7 +231,7 @@ class Detector:
         lat = float(np.mean(self.clf.latency)) * 1000 if self.clf.latency else float("nan")
         log.info("[%s] %d frames | %.1f fps (pose+rules+drawing) | model %.0f ms per window | alerts %s",
                  name, k, proc_fps, lat, counts)
-        return {"video": name, "frames": k, "fps": round(proc_fps, 1), "model_ms": round(lat), **counts}
+        return {"video": name, "frames": k, "fps": round(proc_fps, 1), "model_ms": None if np.isnan(lat) else round(lat), **counts}
 
     # ------------------------------------------------------------------ overlay
     def draw(self, frame, bx, kp, ids, rules: Rules, probs, conf: Confirmer, t: float, loop_times) -> np.ndarray:
@@ -268,12 +276,13 @@ def main() -> None:
     ap.add_argument("--run", default=None, help="override `run:` (training output dir)")
     ap.add_argument("--out", default="runs/realtime")
     ap.add_argument("--show", action="store_true", help="show a live window (q quits)")
-    ap.add_argument("--device", default=None, help="cuda | cpu (default: cuda if available)")
+    ap.add_argument("--device", default=None, help="cuda | mps | cpu (default: best available)")
     args = ap.parse_args()
     rcfg = yaml.safe_load(resolve(args.config).read_text())
     if args.run:
         rcfg["run"] = args.run
-    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else
+                                          "mps" if torch.backends.mps.is_available() else "cpu"))
     out_dir = resolve(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
