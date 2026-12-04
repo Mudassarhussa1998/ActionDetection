@@ -96,7 +96,7 @@ def kaggle_files(ref: str, names: list[str], dest: Path, workers: int = 8) -> in
     dest.mkdir(parents=True, exist_ok=True)
 
     def one(n: str) -> bool:
-        if (dest / Path(n).name).exists():
+        if (dest / Path(n).name).exists() or (dest / n).exists():   # the API keeps the dataset's folder path
             return True
         for _ in range(3):
             try:
@@ -117,6 +117,11 @@ def kaggle_files(ref: str, names: list[str], dest: Path, workers: int = 8) -> in
             ok += r
             if (i + 1) % 100 == 0:
                 print(f"  {i + 1}/{len(names)} ({ok} ok)", flush=True)
+    for f in list(dest.rglob("*")):   # flatten <dest>/<dataset path>/file -> <dest>/file
+        if f.is_file() and f.parent != dest:
+            f.replace(dest / f.name)
+    for d in sorted((x for x in dest.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts)):
+        d.rmdir()
     return ok
 
 
