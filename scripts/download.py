@@ -9,6 +9,7 @@ Sources
   le2i       Kaggle tuyenldvn/falldataset-imvia (official site has no files any more)       ~10 GB
   hmdb51     Kaggle kodurujagruthaaditya/hmdb51 (original hmdb51_org .avi; Brown host gone) ~2.1 GB
   ubifights  Kaggle smmohiuddinkhanshiam/ubi-fights (official SOCIA-lab host unreachable) ~8.1 GB
+             + frame annotations from Kaggle kathmapriyan/ubi-fights (annotation/*.csv only)
 """
 from __future__ import annotations
 
@@ -84,6 +85,28 @@ def kaggle_cmd() -> list[str]:
     return [found]
 
 
+def kaggle_folder(ref: str, prefix: str, dest: Path) -> int:
+    """Download only the files under `prefix` from a Kaggle dataset (e.g. UBI-Fights annotation CSVs)."""
+    from kaggle.api.kaggle_api_extended import KaggleApi
+
+    api = KaggleApi()
+    api.authenticate()
+    names, token = [], None
+    while True:
+        res = api.dataset_list_files(ref, page_token=token, page_size=200)
+        names += [f.name for f in res.files if f.name.startswith(prefix)]
+        token = getattr(res, "next_page_token", None) or getattr(res, "nextPageToken", None)
+        if not token:
+            break
+    dest.mkdir(parents=True, exist_ok=True)
+    for i, n in enumerate(names):
+        if not (dest / Path(n).name).exists():
+            api.dataset_download_file(ref, n, path=str(dest), quiet=True)
+        if (i + 1) % 100 == 0:
+            print(f"  {i + 1}/{len(names)}", flush=True)
+    return len(names)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="configs/data.yaml")
@@ -99,6 +122,11 @@ def main() -> None:
         if folder is None:
             sys.exit(f"unknown dataset {name}")
         dest = raw / folder
+        if name == "ubifights" and (dest / ".done").exists() and not (dest / "annotation" / ".done").exists():
+            # the video copy has no frame labels; a second Kaggle copy has them (per-frame 0/1 CSV)
+            n = kaggle_folder("kathmapriyan/ubi-fights", "UBI_FIGHTS/annotation/", dest / "annotation")
+            (dest / "annotation" / ".done").write_text(f"{n} files from kathmapriyan/ubi-fights\n")
+            print(f"[ubifights] {n} annotation files -> {dest / 'annotation'}", flush=True)
         if (dest / ".done").exists():
             print(f"[{name}] already done: {dest}")
             continue
