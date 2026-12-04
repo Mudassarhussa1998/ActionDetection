@@ -98,6 +98,8 @@ def main() -> None:
     steps = args.steps.split(",")
     if not PY.exists():
         sys.exit("No .venv: run run_phase2.py first.")
+    if Path(sys.executable).resolve() != PY.resolve():   # launched with system Python (no pandas/cv2): use the venv
+        sys.exit(subprocess.run([str(PY), __file__, *sys.argv[1:]], cwd=ROOT).returncode)
     run([PY, "-m", "pip", "install", "-q", "-e", "."])
     if "evaluate" in steps:
         runs = [r for r in RUNS if (ROOT / r / "best.pt").exists()]
