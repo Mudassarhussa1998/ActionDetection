@@ -311,6 +311,9 @@ def le2i(cfg: dict, seed: int) -> list[Record]:
             ann = adir / f"{v.stem}.txt"
             if not ann.exists():
                 continue
+            mp4 = vdir.parent / "Videos_mp4" / f"{v.stem}.mp4"   # converted copy (scripts/convert_le2i.py)
+            if mp4.exists():
+                v = mp4
             lines = [ln.strip() for ln in ann.read_text(errors="ignore").splitlines() if ln.strip()]
             try:
                 start_f, end_f = int(lines[0]), int(lines[1])

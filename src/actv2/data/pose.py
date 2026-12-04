@@ -12,6 +12,8 @@ Each range starts a fresh tracker, so ids never jump across gaps. Output per vid
         range_id int16  [N]          which merged time range a frame belongs to
         wh      int32   [2]          frame width, height (after crop)
 Resumable (finished videos are skipped; files are written atomically). `--shard i/n` splits the work.
+Crash guard: a video still marked .inprogress when a worker restarts made the decoder crash; it is renamed to
+.failed and skipped (run the worker in a restart loop: logs/pose_shard<i>.bat).
 """
 from __future__ import annotations
 
@@ -123,7 +125,13 @@ def main() -> None:
     keys = list(vids.groups)
     i, n = map(int, args.shard.split("/"))
     keys = keys[i::n][: args.limit]
-    todo = [k for k in keys if not pose_file(root, *k).exists()]
+    for k in keys:   # a video that was in progress when a worker died crashed the decoder: skip it from now on
+        f = pose_file(root, *k)
+        busy = f.with_suffix(".inprogress")
+        if busy.exists():
+            busy.replace(f.with_suffix(".failed"))
+            log.warning("skipping %s/%s: the previous run crashed on it", *k)
+    todo = [k for k in keys if not pose_file(root, *k).exists() and not pose_file(root, *k).with_suffix(".failed").exists()]
     log.info("shard %s: %d videos, %d to do (model %s, tracker %s, %s fps)", args.shard, len(keys), len(todo),
              pc["model"], pc["tracker"], pc["fps"])
     from ultralytics import YOLO
@@ -135,17 +143,21 @@ def main() -> None:
         r0 = segs.iloc[0]
         crop = (int(r0.crop_x0), int(r0.crop_x1)) if r0.crop_x0 >= 0 else None
         ranges = merged_ranges(segs, 1.0, float(r0.duration))
+        f = pose_file(root, *key)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        busy = f.with_suffix(".inprogress")
+        busy.write_text(str(r0.video_path))
         try:
             out = extract_video(model, r0.video_path if Path(r0.video_path).is_absolute() else str(resolve(r0.video_path)),
                                 ranges, float(pc["fps"]), crop, pc)
         except Exception as e:  # noqa: BLE001 (one broken video must not stop the run)
             log.warning("failed %s: %s", r0.video_path, e)
+            busy.replace(f.with_suffix(".failed"))
             continue
-        f = pose_file(root, *key)
-        f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **out)
         tmp.replace(f)
+        busy.unlink(missing_ok=True)
         done_sec += sum(b - a for a, b in ranges)
         if (j + 1) % 25 == 0 or j + 1 == len(todo):
             el = time.time() - t0

@@ -7,3 +7,5 @@ tqdm>=4.66
 ultralytics>=8.4.225   # YOLO26-pose (end-to-end, no NMS) + ByteTrack / BoT-SORT
 huggingface_hub>=0.24  # Le2i / OmniFall downloads
 pytest>=8.0
+imageio-ffmpeg>=0.5    # Le2i AVI -> MP4 conversion
+kaggle>=1.7            # Le2i, HMDB51, UBI-Fights downloads
