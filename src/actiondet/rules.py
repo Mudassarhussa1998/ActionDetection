@@ -118,7 +118,8 @@ class Rules:
 
     def is_loitering(self, tr: Track, t: float) -> bool:
         """In view for `loiter_sec` (and, if a zone is set, inside it now)."""
-        if t - tr.first_t < float(self.c.get("loiter_sec", 30)):
+        sec = self.c.get("loiter_sec")
+        if sec is None or t - tr.first_t < float(sec):   # loiter_sec: null -> loitering disabled
             return False
         zone = self.c.get("loiter_zone")
         return zone is None or _in_zone(tr.last.center, zone, self.c.get("_frame_wh"))

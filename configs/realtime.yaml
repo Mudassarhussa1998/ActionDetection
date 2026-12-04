@@ -27,5 +27,5 @@ rules:
   run_speed: 1.8
   run_window_sec: 1.0
   # loitering: in view longer than loiter_sec (inside loiter_zone if set: polygon, normalised x,y in [0, 1])
-  loiter_sec: 30
+  loiter_sec: null             # off (a person sitting in a room is not loitering); e.g. 30 together with a zone
   loiter_zone: null            # e.g. [[0.1, 0.5], [0.6, 0.5], [0.6, 1.0], [0.1, 1.0]]
