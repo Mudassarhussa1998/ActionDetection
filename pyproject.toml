@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "actv2"
+version = "0.1.0"
+description = "ActionDetection V2: YOLO26-pose + skeleton/RGB action model (normal, violence, fall) for room CCTV"
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

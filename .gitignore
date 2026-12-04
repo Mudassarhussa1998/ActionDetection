@@ -1,0 +1,13 @@
+/data/
+/runs/
+/logs/
+/pretrained/
+.venv/
+__pycache__/
+*.egg-info/
+*.pt
+*.pth
+*.onnx
+*.engine
+configs/*.local.yaml
+.DS_Store

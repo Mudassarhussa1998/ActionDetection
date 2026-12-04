@@ -1,0 +1,9 @@
+# PyTorch is installed first by run_setup.py with the CUDA build that fits the GPU (cu126 for the Quadro P4000).
+numpy>=1.26
+opencv-python-headless>=4.9
+pandas>=2.1
+pyyaml>=6.0
+tqdm>=4.66
+ultralytics>=8.4.225   # YOLO26-pose (end-to-end, no NMS) + ByteTrack / BoT-SORT
+huggingface_hub>=0.24  # Le2i / OmniFall downloads
+pytest>=8.0

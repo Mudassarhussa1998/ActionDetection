@@ -1,0 +1,34 @@
+# ActionDetection V2 - data settings. Paths are relative to the project root (I:\ActionDetectionV2).
+seed: 42
+
+paths:
+  shared_raw: ../ActionDetection/data/raw   # V1 videos, read-only (RLVS, SURV, VioPeru, UR Fall) - not copied
+  raw: data/raw                             # new datasets downloaded for V2
+  pose: data/pose                           # YOLO26-pose + tracking results per video (.npz)
+  manifests: data/manifests                 # sample lists with leakage-safe splits
+
+classes: [normal, violence, fall]           # running / loitering stay rule-based on the tracks
+
+# enabled: use it. role: what it is mainly for. All splits are grouped by source video / subject (no leakage).
+datasets:
+  # ---------------- Tier 1: already on the server (V1)
+  rlvs:      {enabled: true, root: shared:RLVS,                         role: violence + normal (clear footage)}
+  surv:      {enabled: true, root: shared:fight-detection-surv-dataset, role: violence + normal (CCTV)}
+  vioperu:   {enabled: true, root: shared:VioPeru,                      role: violence + normal (CCTV) + 87 look-alikes for false-alarm test}
+  urfall:    {enabled: true, root: shared:urfall,                       role: fall + normal (room)}
+  # ---------------- Tier 1: new
+  gmdcsa24:  {enabled: true, root: GMDCSA24,  role: fall + daily activities in home rooms, day + low light}
+  caucafall: {enabled: true, root: CAUCAFall, role: fall + daily activities, room with occlusion / lighting changes}
+  # ---------------- Tier 2: new
+  ubifights: {enabled: true, root: UBI-Fights, role: violence + many normal surveillance videos (hard negatives)}
+  le2i:      {enabled: true, root: Le2i,      role: fall + normal (home, office, coffee room, lecture room)}
+  hmdb51:    {enabled: true, root: HMDB51,    role: hard negatives (hug, shake hands, dance, sit) + punch/kick + fall_floor}
+
+pose:
+  model: yolo26s-pose.pt    # final choice (n / s / m) made in step 3 from the speed + accuracy check
+  imgsz: 640
+  conf: 0.25
+  tracker: botsort.yaml     # BoT-SORT: fewer ID switches than ByteTrack
+  max_persons: 20
+  fps: 15                   # every video resampled to 15 fps
+  device: 0
