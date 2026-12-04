@@ -27,7 +27,7 @@ datasets:
 manifest:
   val_ratio: 0.1            # carved from train per dataset (stratified)
   chunk_sec: 10             # long segments are cut into 10 s chunks...
-  max_chunks_per_segment: 6 # ...and at most 6 kept per segment (UBI-Fights videos are up to several minutes)
+  max_chunks_per_segment: 3 # ...and at most 3 kept per segment (UBI-Fights videos are up to several minutes)
   probe_threads: 8
 
 pose:
