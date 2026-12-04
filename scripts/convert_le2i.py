@@ -32,7 +32,7 @@ def main() -> None:
         mp4.parent.mkdir(parents=True, exist_ok=True)
         tmp = mp4.with_suffix(".tmp.mp4")
         r = subprocess.run([exe, "-y", "-loglevel", "error", "-i", str(avi), "-an", "-c:v", "libx264", "-crf", "16",
-                            "-preset", "fast", "-pix_fmt", "yuv420p", "-vsync", "passthrough", str(tmp)],
+                            "-preset", "fast", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", str(tmp)],
                            capture_output=True, text=True)
         if r.returncode:
             return f"FAILED {avi}: {r.stderr[-300:]}"
