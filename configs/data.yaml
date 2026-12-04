@@ -24,8 +24,15 @@ datasets:
   le2i:      {enabled: true, root: Le2i,      role: fall + normal (home, office, coffee room, lecture room)}
   hmdb51:    {enabled: true, root: HMDB51,    role: hard negatives (hug, shake hands, dance, sit) + punch/kick + fall_floor}
 
+manifest:
+  val_ratio: 0.1            # carved from train per dataset (stratified)
+  chunk_sec: 10             # long segments are cut into 10 s chunks...
+  max_chunks_per_segment: 6 # ...and at most 6 kept per segment (UBI-Fights videos are up to several minutes)
+  probe_threads: 8
+
 pose:
-  model: yolo26s-pose.pt    # final choice (n / s / m) made in step 3 from the speed + accuracy check
+  model: yolo26s-pose.pt    # s: as fast as n on the P4000 (22 ms) and light enough for the laptop demo;
+                            # training and live use the same model so keypoints look the same
   imgsz: 640
   conf: 0.25
   tracker: botsort.yaml     # BoT-SORT: fewer ID switches than ByteTrack
