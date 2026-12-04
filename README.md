@@ -6,8 +6,8 @@ untouched as the baseline; the better model is used at the end.
 
 | Step | What | Status |
 |---|---|---|
-| 1 | Folder, environment, YOLO26-pose check (`SETUP.bat`) | in progress |
-| 2 | Download + check datasets (Tier 1 + Tier 2) | |
+| 1 | Folder, environment, YOLO26-pose check (`SETUP.bat`) | done |
+| 2 | Download + check datasets (Tier 1 + Tier 2) (`scripts/download.py`, `scripts/inspect_datasets.py`) | done |
 | 3 | Pose extraction (YOLO26-pose + BoT-SORT) | |
 | 4 | New model: build + test | |
 | 5 | Training on the server | |
