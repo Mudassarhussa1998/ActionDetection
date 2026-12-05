@@ -246,7 +246,10 @@ def main() -> None:
             streams[s].to_csv(f, index=False)
         gts[s] = ground_truth(part)
 
-    best, cal = calibrate(streams["val"], gts["val"], ac, grace)
+    cd = ec.get("calibrate_datasets")
+    sv = streams["val"] if not cd else streams["val"][streams["val"].dataset.isin(cd)]
+    gv = gts["val"] if not cd else gts["val"][gts["val"].dataset.isin(cd)]
+    best, cal = calibrate(sv, gv, ac, grace)
     cal.to_csv(out / "calibration.csv", index=False)
     (out / "thresholds.json").write_text(json.dumps(best, indent=2))
     log.info("V2 calibrated (zero false alarms on val): %s", best)
@@ -256,7 +259,7 @@ def main() -> None:
          "an alarm needs the probability above the threshold, the pose check, and `confirm` decisions in a row "
          f"(cooldown {ac['cooldown_sec']} s). Delay = alarm time - labelled event start. False alarms are counted "
          "in normal footage only.", "",
-         "V2 calibrated on val (zero false alarms, best recall): " +
+         f"V2 calibrated on val of {', '.join(cd) if cd else 'all datasets'} (zero false alarms, best recall): " +
          ", ".join(f"{e} threshold {b['threshold']} x {b['confirm']} in a row, pose gate {'on' if b['gates'] else 'off'}"
                    for e, b in best.items()), ""]
 

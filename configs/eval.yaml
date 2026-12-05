@@ -5,6 +5,7 @@ out: runs/step6
 # V1 can only be compared where both have test videos (V1 is run on these by scripts/v1_stream.py)
 compare_datasets: [rlvs, surv, vioperu, urfall, le2i, caucafall, gmdcsa24]
 room_datasets: [le2i, caucafall, gmdcsa24, urfall]   # closest to the demo (clear, lit room)
+calibrate_datasets: [le2i, caucafall, gmdcsa24, urfall, rlvs]   # clear footage = the demo case: zero false alarms here
 
 stream:
   stride_sec: 0.5                 # V2 decides every 0.5 s (V1: every 5 frames = 0.33 s)
