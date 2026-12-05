@@ -101,6 +101,10 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     pose_root = resolve(args.pose_root or dc["paths"]["pose"])
     df = pd.read_csv(resolve(args.manifests or dc["paths"]["manifests"]) / "all.csv")
+    for ds_name, lab in mc.get("exclude") or []:   # noisy (dataset, label) pairs, removed from every split
+        drop = (df["dataset"] == ds_name) & (df["label"] == lab)
+        log.info("excluding %s/%s: %d segments", ds_name, lab, int(drop.sum()))
+        df = df[~drop]
     split = {s: df[df["split"] == s].reset_index(drop=True) for s in ("train", "val", "test", "fp_eval")}
     dev = torch.device(args.device)
     epochs = args.epochs or int(tc["epochs"])

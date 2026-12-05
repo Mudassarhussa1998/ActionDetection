@@ -1,0 +1,43 @@
+# ActionDetection V2 - SkelFormer run 2: 2 s windows, HMDB51 movie falls removed (noisy: 17 % correct in run 1)
+seed: 42
+data_config: configs/data.yaml
+exclude:                # (dataset, label) pairs removed from train / val / test
+  - [hmdb51, fall]
+
+window:
+  frames: 32            # 32 frames at 15 fps = ~2.1 s of context per decision (run 2: more context for violence)
+  fps: 15               # same grid as the pose extraction
+  persons: 4            # the 4 main tracked persons (present longest x largest)
+  eval_stride_sec: 0.5  # evaluation / live: a new decision every 0.5 s
+
+augment:                # training only
+  flip: 0.5             # mirror left <-> right
+  scale: [0.85, 1.15]
+  rotate_deg: 10        # small (keeps the vertical direction that falls depend on)
+  noise: 0.01           # body heights
+  joint_drop: 0.05      # missing keypoints (occlusion)
+  speed: [0.8, 1.25]    # slower / faster actions
+
+sampling:               # each epoch draws segments: equal share per class, then a random window inside
+  samples_per_epoch: 24000
+  class_weights: {normal: 1.0, violence: 1.0, fall: 1.0}
+  dataset_power: 0.5    # inside a class, share ~ sqrt(dataset size): room normals (sitting, lying on bed) not drowned
+  dataset_weights: {hmdb51: 0.5}   # movie clips: weakest poses (close-ups, dark scenes)
+
+train:                  # step 5
+  epochs: 60            # x 24,000 windows = 1.44 M windows (~1 min per epoch on the P4000)
+  batch_size: 128
+  lr: 1.0e-3
+  weight_decay: 0.05
+  warmup_epochs: 3
+  label_smoothing: 0.1
+  grad_clip: 1.0
+  ema: 0.999            # evaluate / save the moving average of the weights (steadier)
+  patience: 12          # stop when val macro-F1 has not improved for 12 epochs
+
+model:                  # SkelFormer: ~1.1 M parameters
+  d: 128
+  depth: 4
+  heads: 4
+  joint_dim: 16
+  dropout: 0.1
