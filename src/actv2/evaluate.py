@@ -40,13 +40,13 @@ def load_v2(run_dir: Path, dev):
     return model, mc, ck["classes"]
 
 
-def stream_video(z: dict, wc: dict, rcfg: dict, stride: float) -> tuple[list[float], list, list[bool], list[bool]]:
+def stream_video(z: dict, wc: dict, rcfg: dict, stride: float):
     """Decision times (window end), windows and pose gates for one video, range by range (fresh rules per range)."""
     T, fps = int(wc["frames"]), float(wc["fps"])
     win = T / fps
     wh = np.asarray(z["wh"], np.float32)
     scale4 = np.array([wh[0], wh[1], wh[0], wh[1], 1.0], np.float32)
-    times, wins, vg, fg = [], [], [], []
+    times, wins, vg, fg, dg = [], [], [], [], []
     for r in np.unique(z["range_id"]):
         idx = np.nonzero(z["range_id"] == r)[0]
         t = z["t"][idx]
@@ -66,7 +66,8 @@ def stream_video(z: dict, wc: dict, rcfg: dict, stride: float) -> tuple[list[flo
             wins.append(window_from_pose(z, float(d - win + 0.5 / fps), wc))
             vg.append(bool(rules.violence_gate([b for b in boxes_px[in_win]])))
             fg.append(bool(rules.fall_gate(float(t[j - 1]))))
-    return times, wins, vg, fg
+            dg.append(bool(rules.fall_drop_gate(float(t[j - 1]))))
+    return times, wins, vg, fg, dg
 
 
 @torch.no_grad()
@@ -79,7 +80,7 @@ def v2_streams(model, mc, classes, df: pd.DataFrame, pose_root: Path, rcfg: dict
             continue
         with np.load(f) as zf:
             z = {k: zf[k] for k in ("t", "kpts", "boxes", "ids", "range_id", "wh")}
-        times, wins, vg, fg = stream_video(z, mc["window"], rcfg, stride)
+        times, wins, vg, fg, dg = stream_video(z, mc["window"], rcfg, stride)
         if not times:
             continue
         probs = []
@@ -88,13 +89,14 @@ def v2_streams(model, mc, classes, df: pd.DataFrame, pose_root: Path, rcfg: dict
             m = torch.from_numpy(np.stack([w[1] for w in wins[i:i + 512]])).to(dev)
             probs.append(torch.softmax(model(x, m).float(), 1).cpu().numpy())
         p = np.concatenate(probs)
-        t = pd.DataFrame({"dataset": ds, "video_id": vid, "t": times, "gate_violence": vg, "gate_fall": fg})
+        t = pd.DataFrame({"dataset": ds, "video_id": vid, "t": times, "gate_violence": vg, "gate_fall": fg,
+                          "gate_fall_drop": dg})
         for c, name in enumerate(classes):
             t[f"p_{name}"] = p[:, c]
         rows.append(t)
         if (n + 1) % 200 == 0:
             log.info("  %d / %d videos", n + 1, len(vids))
-    cols = ["dataset", "video_id", "t", "gate_violence", "gate_fall"] + [f"p_{c}" for c in classes]
+    cols = ["dataset", "video_id", "t", "gate_violence", "gate_fall", "gate_fall_drop"] + [f"p_{c}" for c in classes]
     return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=cols)
 
 
@@ -115,12 +117,19 @@ def ground_truth(df: pd.DataFrame, gap: float = 0.6) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def gate_column(event: str, gates) -> str | None:
+    """gates: 'none' / False, 'pose' / True (V1's pose check), 'drop' (fast hip drop, falls only)."""
+    g = {True: "pose", False: "none", None: "none"}.get(gates, gates)
+    return {"none": None, "pose": f"gate_{event}", "drop": f"gate_{event}_drop"}[g]
+
+
 def alarms(stream: pd.DataFrame, event: str, thr: float, confirm: int, cooldown: float, gates: bool) -> pd.DataFrame:
     """Alarm times per video: `confirm` positive decisions in a row, at most one per `cooldown` seconds."""
     stream = stream.sort_values(["dataset", "video_id", "t"], kind="stable")
     pos = (stream[f"p_{event}"].to_numpy() >= thr)
-    if gates and f"gate_{event}" in stream:
-        pos &= stream[f"gate_{event}"].to_numpy().astype(bool)
+    col = gate_column(event, gates)
+    if col is not None:
+        pos &= stream[col].to_numpy().astype(bool) if col in stream else False
     out = []
     vid_codes = stream["video_id"].to_numpy()
     ds_codes = stream["dataset"].to_numpy()
@@ -184,6 +193,9 @@ def calibrate(stream: pd.DataFrame, gt: pd.DataFrame, ac: dict, grace: float) ->
     rows = []
     for e in EVENTS:
         for g in ac["gate_options"]:
+            col = gate_column(e, g)
+            if col is not None and col not in stream:
+                continue
             for c in ac["confirm_grid"]:
                 for t in ac["threshold_grid"]:
                     s = score(stream, gt, e, t, c, ac["cooldown_sec"], g, grace).iloc[-1]
@@ -197,7 +209,7 @@ def calibrate(stream: pd.DataFrame, gt: pd.DataFrame, ac: dict, grace: float) ->
         if len(ok) == 0:
             ok = cal[cal.event == e].sort_values(["false_alarms", "recall"], ascending=[True, False])
         b = ok.iloc[0]
-        best[e] = {"threshold": float(b.threshold), "confirm": int(b.confirm), "gates": bool(b.gates)}
+        best[e] = {"threshold": float(b.threshold), "confirm": int(b.confirm), "gates": str(b.gates)}
     return best, cal
 
 
@@ -260,7 +272,7 @@ def main() -> None:
          f"(cooldown {ac['cooldown_sec']} s). Delay = alarm time - labelled event start. False alarms are counted "
          "in normal footage only.", "",
          f"V2 calibrated on val of {', '.join(cd) if cd else 'all datasets'} (zero false alarms, best recall): " +
-         ", ".join(f"{e} threshold {b['threshold']} x {b['confirm']} in a row, pose gate {'on' if b['gates'] else 'off'}"
+         ", ".join(f"{e} threshold {b['threshold']} x {b['confirm']} in a row, gate {b['gates']}"
                    for e, b in best.items()), ""]
 
     test = streams["test"]
@@ -280,7 +292,7 @@ def main() -> None:
             r2 = score(tc, gts["test"], e, best[e]["threshold"], best[e]["confirm"], ac["cooldown_sec"],
                        best[e]["gates"], grace)
             r1 = score(v1c, gts["test"], e, ec["v1"]["thresholds"][e], ec["v1"]["confirm"][e], ac["cooldown_sec"],
-                       True, grace)
+                       "pose", grace)
             both = pd.concat([r1.assign(model="V1"), r2.assign(model="V2")]).sort_values(["dataset", "model"])
             both = both[["dataset", "model"] + [c for c in both.columns if c not in ("dataset", "model")]]
             both = both[both.events.gt(0) | both.normal_hours.gt(0)]
@@ -294,7 +306,7 @@ def main() -> None:
             v1fp = pd.read_csv(out / "v1_stream_fp_eval.csv") if (out / "v1_stream_fp_eval.csv").exists() else None
             if v1fp is not None:
                 a1 = alarms(v1fp, "violence", ec["v1"]["thresholds"]["violence"], ec["v1"]["confirm"]["violence"],
-                            ac["cooldown_sec"], True)
+                            ac["cooldown_sec"], "pose")
                 L += [f"V1 violence alarms on the same videos: {len(a1)}", ""]
     (out / "step6_report.md").write_text("\n".join(L))
     log.info("report -> %s\n%s", out / "step6_report.md", "\n".join(L))

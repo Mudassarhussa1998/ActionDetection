@@ -45,6 +45,14 @@ def torso_angle(kpts: np.ndarray, min_conf: float = 0.3) -> float | None:
     return math.degrees(math.atan2(abs(dx), abs(dy) + 1e-6))
 
 
+def hip_y(o: "Obs", min_conf: float = 0.3) -> float:
+    """Mid-hip height in pixels (box centre when the hips are not visible)."""
+    k = o.kpts
+    if k[L_HIP, 2] > min_conf and k[R_HIP, 2] > min_conf:
+        return float((k[L_HIP, 1] + k[R_HIP, 1]) / 2)
+    return float((o.box[1] + o.box[3]) / 2)
+
+
 @dataclass
 class Track:
     tid: int
@@ -128,6 +136,29 @@ class Rules:
         """Persons that are down now and were upright within the last `fall_window_sec` (a real transition)."""
         w = float(self.c.get("fall_window_sec", 3.0))
         return [tr.tid for tr in self.visible(t) if self.is_down(tr) and t - tr.last_upright_t <= w]
+
+    def fall_drop_gate(self, t: float) -> list[int]:
+        """Persons whose hips dropped fast: >= `fall_drop` standing body heights within `fall_drop_sec`, at some
+        point in the last `fall_window_sec`. A real fall drops the body fast; lying down on a bed or sitting down
+        is slow (the hips stay on the bed / chair). Used together with the model's fall probability (V2)."""
+        sec = float(self.c.get("fall_drop_sec", 1.0))
+        win = float(self.c.get("fall_window_sec", 3.0))
+        th = float(self.c.get("fall_drop", 0.25))
+        out = []
+        for tr in self.visible(t):
+            obs = [o for o in tr.obs if t - o.t <= win + 3.0]
+            if len(obs) < 4:
+                continue
+            ts = np.array([o.t for o in obs])
+            y = np.array([hip_y(o) for o in obs])
+            h = np.array([o.h for o in obs])
+            for j in np.nonzero(ts >= t - win)[0]:
+                past = (ts >= ts[j] - sec) & (ts <= ts[j])
+                ref = (ts >= ts[j] - 3.0) & (ts <= ts[j])
+                if (y[j] - y[past].min()) / max(float(h[ref].max()), 1.0) >= th:
+                    out.append(tr.tid)
+                    break
+        return out
 
     def violence_gate(self, frames_boxes: list[np.ndarray]) -> bool:
         """At least 2 people close together in >= `violence_min_frac` of the window's frames."""

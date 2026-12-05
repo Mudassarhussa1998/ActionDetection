@@ -15,9 +15,8 @@ alarm:                            # alarm = p >= threshold AND pose gate, for `c
   cooldown_sec: 10                # same alarm not repeated within 10 s
   confirm_grid: [1, 2, 3, 4]      # V2 calibration tries these
   threshold_grid: [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
-  gate_options: [true, false]     # V1's pose checks (violence: >= 2 people close; fall: upright -> lying within 3 s):
-                                  # calibration tries with and without (V1's fall check misses falls that start
-                                  # before the camera sees the person upright)
+  gate_options: [none, pose, drop] # none | pose = V1's checks (violence: >= 2 people close; fall: upright -> lying
+                                  # within 3 s) | drop = fast hip drop (falls only, rules.fall_drop_gate)
 
 v1:                               # V1 exactly as deployed (configs/realtime.yaml of V1)
   root: ../ActionDetection
@@ -30,6 +29,8 @@ rules:                            # V1's pose rules (configs/realtime.yaml), sha
   fall_angle: 60
   fall_aspect: 1.2
   fall_window_sec: 3.0
+  fall_drop: 0.25                 # fast-drop rule: hips fall >= 0.25 standing body heights...
+  fall_drop_sec: 1.0              # ...within 1 s (real falls: 81 % of room falls; lying down on a bed: slow)
   violence_close: 1.2
   violence_min_frac: 0.3
   run_speed: 1.8
