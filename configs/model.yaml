@@ -22,6 +22,17 @@ sampling:               # each epoch draws segments: equal share per class, then
   dataset_power: 0.5    # inside a class, share ~ sqrt(dataset size): room normals (sitting, lying on bed) not drowned
   dataset_weights: {hmdb51: 0.5}   # movie clips: weakest poses (close-ups, dark scenes)
 
+train:                  # step 5
+  epochs: 60            # x 24,000 windows = 1.44 M windows (~1 min per epoch on the P4000)
+  batch_size: 128
+  lr: 1.0e-3
+  weight_decay: 0.05
+  warmup_epochs: 3
+  label_smoothing: 0.1
+  grad_clip: 1.0
+  ema: 0.999            # evaluate / save the moving average of the weights (steadier)
+  patience: 12          # stop when val macro-F1 has not improved for 12 epochs
+
 model:                  # SkelFormer: ~1.1 M parameters
   d: 128
   depth: 4
