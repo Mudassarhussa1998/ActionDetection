@@ -58,3 +58,16 @@ def test_fall_drop_gate_fast_vs_slow():
             hit |= bool(r.fall_drop_gate(t))
         return hit
     assert run(0.5) and not run(2.5)               # 0.6 heights in 0.5 s = fall; in 2.5 s = lying down
+
+
+def test_realtime_alarm_settings(tmp_path):
+    import json
+
+    from actv2.realtime import alarm_settings
+    f = tmp_path / "th.json"
+    f.write_text(json.dumps({"violence": {"threshold": 0.75, "confirm": 1, "gates": "none"},
+                             "fall": {"threshold": 0.5, "confirm": 1, "gates": "drop"}}))
+    a = alarm_settings({"thresholds_file": str(f), "alarm": {"violence": {"threshold": 0.9, "confirm": None},
+                                                            "fall": {}}})
+    assert a["violence"] == {"threshold": 0.9, "confirm": 1, "gate": "none"}
+    assert a["fall"] == {"threshold": 0.5, "confirm": 1, "gate": "drop"}
