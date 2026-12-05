@@ -133,3 +133,12 @@ def test_dataset_sampling_and_eval_windows(tmp_path):
     assert np.isclose(items[-1][1], (1.0 + 1.5 - 16 / 15) / 2)
     ev = WindowDataset(df, tmp_path, WC, items=items)
     assert len(ev) == 5 and ev[4][1][0].all()
+
+
+def test_sample_weights_dataset_power():
+    df = pd.DataFrame({"label": ["normal"] * 101 + ["fall"], "dataset": ["big"] * 100 + ["room", "room"]})
+    w = sample_weights(df, {"dataset_power": 0.5})
+    assert np.isclose(w[-1], 0.5)                              # class share stays equal
+    assert np.isclose(w[100] / w[:100].sum(), 1 / 10)          # sqrt(1) : sqrt(100)
+    w1 = sample_weights(df, {})
+    assert np.isclose(w1[100] / w1[:100].sum(), 1 / 100)       # default: by size

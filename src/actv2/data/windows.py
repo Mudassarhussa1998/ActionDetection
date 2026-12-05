@@ -167,9 +167,14 @@ class WindowDataset(Dataset):
 
 
 def sample_weights(df: pd.DataFrame, sc: dict) -> np.ndarray:
-    """Per-segment draw weights: every class gets an equal share (x class_weights), datasets scaled by dataset_weights."""
+    """Per-segment draw weights. Every class gets an equal share (x class_weights). Inside a class, dataset d gets a
+    share proportional to n_d ** dataset_power (x dataset_weights): power 1 = by size, 0.5 = small datasets (room
+    clips) are not drowned by large ones (UBI, HMDB), 0 = every dataset equal."""
     cw = sc.get("class_weights") or {}
     dw = sc.get("dataset_weights") or {}
-    counts = df["label"].value_counts()
-    w = np.array([cw.get(l, 1.0) / counts[l] * dw.get(d, 1.0) for l, d in zip(df["label"], df["dataset"])])
+    a = float(sc.get("dataset_power", 1.0))
+    n = df.groupby(["label", "dataset"]).size()
+    share = {(l, d): dw.get(d, 1.0) * c ** a for (l, d), c in n.items()}
+    tot = {l: sum(v for (l2, _), v in share.items() if l2 == l) for l in n.index.get_level_values(0)}
+    w = np.array([cw.get(l, 1.0) * share[(l, d)] / tot[l] / n[(l, d)] for l, d in zip(df["label"], df["dataset"])])
     return w / w.sum()

@@ -19,6 +19,7 @@ augment:                # training only
 sampling:               # each epoch draws segments: equal share per class, then a random window inside
   samples_per_epoch: 24000
   class_weights: {normal: 1.0, violence: 1.0, fall: 1.0}
+  dataset_power: 0.5    # inside a class, share ~ sqrt(dataset size): room normals (sitting, lying on bed) not drowned
   dataset_weights: {hmdb51: 0.5}   # movie clips: weakest poses (close-ups, dark scenes)
 
 model:                  # SkelFormer: ~1.1 M parameters
