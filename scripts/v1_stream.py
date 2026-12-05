@@ -28,6 +28,8 @@ def main() -> None:
     ap.add_argument("--splits", nargs="+", default=["test", "fp_eval"])
     ap.add_argument("--v1-run", default="runs/rgb_pose_tiny")
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--reverse", action="store_true", help="second worker: process the list from the end")
+    ap.add_argument("--no-concat", action="store_true", help="do not write the combined csv (second worker)")
     args = ap.parse_args()
     ec = yaml.safe_load(Path(args.eval_config).read_text())
     v1_root = (V2 / ec["v1"]["root"]).resolve()
@@ -55,6 +57,8 @@ def main() -> None:
         parts = out / "v1_parts" / split
         parts.mkdir(parents=True, exist_ok=True)
         vids = list(man[man.split == split].groupby(["dataset", "video_id"], sort=True))[: args.limit]
+        if args.reverse:
+            vids = vids[::-1]
         print(f"V1 stream {split}: {len(vids)} videos", flush=True)
         for n, ((ds, vid), segs) in enumerate(vids):
             pf = parts / f"{ds}__{vid}.csv"
@@ -109,6 +113,8 @@ def main() -> None:
             pd.DataFrame(rows, columns=cols).to_csv(pf, index=False)
             if (n + 1) % 25 == 0:
                 print(f"  {n + 1}/{len(vids)}", flush=True)
+        if args.no_concat:
+            continue
         allp = [pd.read_csv(f) for f in sorted(parts.glob("*.csv"))]
         pd.concat([a for a in allp if len(a)], ignore_index=True).to_csv(out / f"v1_stream_{split}.csv", index=False)
         print(f"wrote {out / f'v1_stream_{split}.csv'}", flush=True)
