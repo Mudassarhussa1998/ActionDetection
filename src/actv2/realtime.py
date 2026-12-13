@@ -18,6 +18,8 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import signal
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -28,11 +30,44 @@ import torch
 import yaml
 
 from actv2.data.pose import to_arrays
-from actv2.data.windows import make_window
+from actv2.data.windows import frame_indices, make_window
 from actv2.evaluate import load_v2
 from actv2.rules import Confirmer, Rules
 from actv2.utils.common import get_logger, resolve
 from actv2.utils.video import list_videos
+
+STOP = {"flag": False, "lost": False}   # set by Ctrl+C / kill: the loop ends cleanly so the mp4 is finalized
+
+
+def _stop(*_):
+    STOP["flag"] = True
+
+
+class LatestFrame:
+    """Reads a live stream in a background thread and keeps only the newest frame (no growing lag when the
+    detector is slower than the camera). read() -> (ok, frame, capture time, sequence number)."""
+
+    def __init__(self, cap):
+        self.cap, self.lock, self.item, self.alive = cap, threading.Lock(), (False, None, 0.0, -1), True
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        seq = 0
+        while self.alive:
+            ok, f = self.cap.read()
+            with self.lock:
+                self.item = (ok, f, time.time(), seq)
+            seq += 1
+            if not ok:
+                time.sleep(0.05)
+
+    def read(self):
+        with self.lock:
+            return self.item
+
+    def stop(self):
+        self.alive = False
+
 
 log = get_logger("realtime")
 SKELETON = [(5, 7), (7, 9), (6, 8), (8, 10), (5, 6), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14),
@@ -82,11 +117,19 @@ class Detector:
         self.fps = float(self.pc["fps"])
         self.latency: deque = deque(maxlen=20)
 
+    def grid(self, buf, t_now: float) -> list:
+        """The last T frames on the model's fixed 15 fps time grid (as in training): nearest kept frame per grid
+        point, an empty frame where nothing is close. Live streams keep frames at an irregular rate."""
+        ts = np.array([b[0] for b in buf])
+        idx = frame_indices(ts, t_now - (self.T - 1) / self.fps, self.T, self.fps)
+        empty = (buf[-1][1] * 0, buf[-1][2] * 0, np.full_like(buf[-1][3], -1))
+        return [(None, *(buf[i][1:] if i >= 0 else empty)) for i in idx]
+
     @torch.no_grad()
-    def classify(self, buf, wh) -> dict:
-        kp = np.stack([b[1] for b in buf])
-        bx = np.stack([b[2] for b in buf])
-        ids = np.stack([b[3] for b in buf])
+    def classify(self, frames, wh) -> dict:
+        kp = np.stack([b[1] for b in frames])
+        bx = np.stack([b[2] for b in frames])
+        ids = np.stack([b[3] for b in frames])
         x, m = make_window(kp, bx, ids, wh, self.K)
         t0 = time.perf_counter()
         logits = self.model(torch.from_numpy(x)[None].to(self.device), torch.from_numpy(m)[None].to(self.device))
@@ -104,48 +147,72 @@ class Detector:
         return bool(ids), ids
 
     # ------------------------------------------------------------------ one video / stream
-    def process(self, source, out_dir: Path, name: str, show: bool, live: bool) -> dict:
-        cap = cv2.VideoCapture(int(source) if str(source).isdigit() else str(source))
-        if not cap.isOpened():
-            raise RuntimeError(f"cannot open {source}")
-        src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    def process(self, source, out_dir: Path, name: str, show: bool, live: bool, reader=None, on_output=None) -> dict:
+        """reader: optional live frame source with read() -> (ok, frame, capture time, seq) and stop() (e.g. frames
+        sent over the network); on_output(vis, fired, probs, info): called with every annotated frame; info holds the
+        persons (normalised boxes / keypoints, ids, tags) and the active alerts, so a client can draw them itself."""
+        if reader is not None:
+            cap, live = None, True
+        else:
+            cap = cv2.VideoCapture(int(source) if str(source).isdigit() else str(source))
+            if not cap.isOpened():
+                raise RuntimeError(f"cannot open {source}")
+        src_fps = (cap.get(cv2.CAP_PROP_FPS) if cap else 0) or 30.0
         src_fps = src_fps if 1 < src_fps < 240 else 30.0
         P = int(self.pc["max_persons"])
-        buf: deque = deque(maxlen=self.T)
+        buf: deque = deque(maxlen=3 * self.T)   # time-resampled to T frames at each decision
         rules = Rules(dict(self.rc["rules"]))
         conf = Confirmer({e: self.alarm[e]["confirm"] for e in ("violence", "fall")}, float(self.rc["cooldown_sec"]))
         seen_tracks = {"running": set(), "loitering": set()}
         writer, alerts_f = None, open(out_dir / f"{name}_alerts.csv", "w", newline="")
         aw = csv.writer(alerts_f)
         aw.writerow(["time_sec", "frame", "event", "score", "persons"])
+        scores_f = open(out_dir / f"{name}_scores.csv", "w", newline="")   # every decision: why it did / didn't fire
+        sw = csv.writer(scores_f)
+        sw.writerow(["time_sec", "frame", *[f"p_{c}" for c in self.classes], "persons"])
         counts = {e: 0 for e in EVENT_COLORS}
         probs, last_decision = None, -1e9
-        i_src, k, t_start, last_keep, fails = -1, 0, time.time(), -1e9, 0
+        i_src, k, t_start, last_keep, fails, last_seq = -1, 0, time.time(), -1e9, 0, -1
+        grab = reader if reader is not None else LatestFrame(cap) if live else None
+        # live_fps / live_resample (configs/realtime.yaml): the time grid (resample) matches training; without it the
+        # last T frames are used as they come, and a lower frame rate makes fast moves (punches) score higher
+        live_fps = float(self.rc.get("live_fps") or self.fps)
+        resample = bool(self.rc.get("live_resample", True)) or not live
         loop_times: deque = deque(maxlen=30)
         every = float(self.rc["decide_every_sec"])
         try:
-            while True:
-                ok, frame = cap.read()
+            while not STOP["flag"]:
+                if live:
+                    ok, frame, t_cap, seq = grab.read()
+                    if seq == last_seq or (ok and t_cap - last_keep < 0.9 / live_fps):
+                        time.sleep(0.003)         # no new frame yet / faster than 15 fps: wait
+                        continue
+                    last_seq = seq
+                else:
+                    ok, frame = cap.read()
                 if not ok or frame is None:
                     fails += 1
                     if live and fails < 100:      # cameras often return empty frames while warming up
                         time.sleep(0.05)
                         continue
                     if live:
+                        STOP["lost"] = True       # exit code 3: the RTSP launcher reconnects
                         log.error("camera returned no frames (is another app using it? try --source 1)")
                     break
                 fails = 0
                 i_src += 1
                 now = time.time()
-                if live:                          # keep frames by wall clock
-                    if now - last_keep < 0.95 / self.fps:
-                        continue
-                    last_keep, t = now, now - t_start
+                if live:                          # newest frame, timestamped when it was captured
+                    last_keep, t = t_cap, max(0.0, t_cap - t_start)
                 else:                             # keep frame k at source index round(k * src_fps / fps)
                     if i_src != int(round(k * max(1.0, src_fps / self.fps))):
                         continue
                     t = k / self.fps
                 tl0 = time.perf_counter()
+                mw = int(self.pc.get("max_width") or 0)
+                if mw and frame.shape[1] > mw:        # big camera streams: pose runs at 640 anyway; saves drawing/saving
+                    frame = cv2.resize(frame, (mw, round(frame.shape[0] * mw / frame.shape[1])),
+                                       interpolation=cv2.INTER_AREA)
                 h, w = frame.shape[:2]
                 rules.c["_frame_wh"] = (w, h)
                 res = self.yolo.track(frame, persist=k > 0, tracker=self.pc["tracker"], conf=float(self.pc["conf"]),
@@ -159,10 +226,13 @@ class Detector:
                 rules.update(t, bx_px, kp_px, ids)
 
                 fired = []
-                if len(buf) == self.T and t - last_decision >= every - 1e-6:
+                full = (t - buf[0][0] >= (self.T - 1) / self.fps - 1e-6) if resample else len(buf) >= self.T
+                if full and t - last_decision >= every - 1e-6:
                     last_decision = t
-                    probs = self.classify(buf, (w, h))
-                    window_boxes = [b[2] * s4 for b in buf]
+                    frames = self.grid(buf, t) if resample else list(buf)[-self.T:]
+                    probs = self.classify(frames, (w, h))
+                    sw.writerow([f"{t:.2f}", k, *[f"{probs[c]:.3f}" for c in self.classes], len(rules.visible(t))])
+                    window_boxes = [b[2] * s4 for b in frames]
                     positive, who = {}, {}
                     for e in ("violence", "fall"):
                         g, who[e] = self.gate(e, rules, t, window_boxes)
@@ -189,16 +259,30 @@ class Detector:
                     writer = cv2.VideoWriter(str(out_dir / f"{name}_annotated.mp4"), cv2.VideoWriter_fourcc(*"mp4v"),
                                              self.fps, (vis.shape[1], vis.shape[0]))
                 writer.write(vis)
+                if on_output is not None:
+                    tags_by_id = {int(tr.tid): sorted(tr.tags) for tr in rules.visible(t)}
+                    active = [e for e in ("violence", "fall") if conf.active(e)]
+                    active += [e for e, tag in (("running", "RUNNING"), ("loitering", "LOITERING"))
+                               if any(tag in g for g in tags_by_id.values())]
+                    keep = bx[:, 4] > 0
+                    on_output(vis, fired, probs, {"t": t, "boxes": bx[keep], "kpts": kp[keep], "ids": ids[keep],
+                                                  "tags": tags_by_id, "active": active,
+                                                  "fps": 1.0 / max(1e-6, float(np.mean(loop_times)))})
                 if show:
                     cv2.imshow("ActionDetection V2 (q to quit)", vis)
                     if cv2.waitKey(1) & 0xFF == ord("q"):
                         break
                 k += 1
         finally:
-            cap.release()
+            if grab:
+                grab.stop()
+                time.sleep(0.1)
+            if cap is not None:
+                cap.release()
             if writer:
                 writer.release()
             alerts_f.close()
+            scores_f.close()
             if show:
                 cv2.destroyAllWindows()
         proc_fps = 1.0 / max(1e-6, float(np.mean(loop_times))) if loop_times else 0.0
@@ -250,13 +334,27 @@ def main() -> None:
     ap.add_argument("--out", default="runs/realtime")
     ap.add_argument("--show", action="store_true", help="show a live window (q quits)")
     ap.add_argument("--device", default=None, help="cuda | mps | cpu (default: best available)")
+    ap.add_argument("--violence-threshold", type=float, default=None, help="override the config (e.g. per camera)")
+    ap.add_argument("--fall-threshold", type=float, default=None, help="override the config (e.g. per camera)")
+    ap.add_argument("--live-fps", type=float, default=None, help="live: frames per second kept (default: pose.fps)")
+    ap.add_argument("--no-resample", action="store_true", help="live: last T frames as they come (no 15 fps grid)")
     args = ap.parse_args()
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
     rc = yaml.safe_load(resolve(args.config).read_text())
     device = pick_device(args.device or rc.get("device"))
     out_dir = resolve(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     src = args.source
     live = src.isdigit() or "://" in src
+    if args.live_fps:
+        rc["live_fps"] = args.live_fps
+    if args.no_resample:
+        rc["live_resample"] = False
+    for e in ("violence", "fall"):
+        v = getattr(args, f"{e}_threshold")
+        if v is not None:
+            rc.setdefault("alarm", {}).setdefault(e, {})["threshold"] = v
     det = Detector(rc, device)
     if not live and Path(src).is_dir():
         rows = []
@@ -271,6 +369,8 @@ def main() -> None:
     else:
         name = "camera" if live else Path(src).stem
         det.process(src, out_dir, name, args.show, live=live)
+        if STOP["lost"] and not STOP["flag"]:
+            raise SystemExit(3)
 
 
 if __name__ == "__main__":

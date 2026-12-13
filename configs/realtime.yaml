@@ -3,11 +3,13 @@ run: runs/skelformer_w32          # SkelFormer (best.pt), 2 s windows
 thresholds_file: runs/step6/thresholds.json   # calibrated in step 6 (zero false alarms on clear val footage)
 device: null                      # null = best available (cuda > mps > cpu)
 
+live_fps: null                    # live: frames kept per second (null = pose.fps 15)
+live_resample: true               # live: windows on the 15 fps time grid like training (false = frames as they come)
 decide_every_sec: 0.5             # a model decision every 0.5 s on the last 2.1 s
 cooldown_sec: 10                  # same alert not repeated within 10 s
 
 alarm:                            # null = take the value from thresholds_file
-  violence: {threshold: null, confirm: null, gate: null}   # gate: none | pose (>= 2 people close)
+  violence: {threshold: 0.70, confirm: null, gate: null}   # 0.70 (calibrated 0.75): RLVS test fights 0.69 -> 0.82 caught, still 0 alarms on room footage. gate: none | pose (>= 2 people close)
   fall:     {threshold: null, confirm: null, gate: null}   # gate: none | pose (upright -> lying) | drop (fast hip drop)
 
 pose:                             # same model / tracker / frame rate as training
@@ -17,6 +19,7 @@ pose:                             # same model / tracker / frame rate as trainin
   tracker: botsort.yaml
   max_persons: 20
   fps: 15
+  max_width: 1280                 # larger frames (e.g. 2304x1296 camera) are shrunk first: faster, same pose
 
 rules:                            # same as configs/eval.yaml
   forget_sec: 2.0

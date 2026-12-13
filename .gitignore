@@ -11,3 +11,8 @@ __pycache__/
 *.engine
 configs/*.local.yaml
 .DS_Store
+
+# local transfer bundles and generated documents
+*.bundle
+paper/*.docx
+paper/*.pdf
