@@ -277,7 +277,7 @@ function manuscript() {
     "**Ethics approval and consent to participate.** Not applicable. Only publicly released research datasets were used, and no new recordings of people were made.",
     "**Consent for publication.** Not applicable.",
     "**Data availability.** All datasets are available from their original publishers [8, 9, 10, 23, 24, 25, 26, 27, 28]. The split lists, predictions and evaluation outputs are available in the code repository.",
-    "**Code availability.** SkelFormer: [V2 REPOSITORY URL]. FuseMamba-Pose: https://github.com/Mudassarhussa1998/ActionDetection [33].",
+    "**Code availability.** SkelFormer: https://github.com/Mudassarhussa1998/ActionDetection/tree/v2-skelformer. FuseMamba-Pose: https://github.com/Mudassarhussa1998/ActionDetection [33].",
     "**Author contributions.** [AUTHOR CONTRIBUTIONS, for example: M.M.H. designed and trained the model; A.F. prepared the data and ran the evaluation; F.A. reviewed the literature and wrote the first draft. All authors read and approved the final manuscript.]",
     "**Use of AI-assisted tools.** During this work the authors used Claude (Anthropic), an AI assistant, to help write and edit the text of the manuscript and to write scripts for the figures and the document layout. All experiments were run with the authors' own code and data, and every reported number comes from these runs. The authors reviewed and edited all content and take full responsibility for it.",
   ].forEach((t) => c.push(P(t, { after: 80, align: AlignmentType.LEFT })));
@@ -349,7 +349,7 @@ function report() {
     ["Manuscript title", TITLE],
     ["Selected venue", "Signal, Image and Video Processing (Springer Nature)"],
     ["Submission ID and date", "[SUBMISSION ID], [DATE]"],
-    ["Code repository", "SkelFormer: [V2 REPOSITORY URL]. FuseMamba-Pose: https://github.com/Mudassarhussa1998/ActionDetection"],
+    ["Code repository", "SkelFormer: https://github.com/Mudassarhussa1998/ActionDetection/tree/v2-skelformer. FuseMamba-Pose: https://github.com/Mudassarhussa1998/ActionDetection"],
   ], [32, 68], { size: 20, leftAll: true }));
   c.push(pageBreak());
 
@@ -439,7 +439,7 @@ function report() {
     ["Web of Science MJL screenshot", "[insert as Figure E-1]"],
     ["Scopus Sources screenshot", "[insert as Figure E-2]"],
     ["Author guidelines and template link", "https://link.springer.com/journal/11760 (Submission guidelines)"],
-    ["Code repository", "[V2 REPOSITORY URL]"],
+    ["Code repository", "https://github.com/Mudassarhussa1998/ActionDetection/tree/v2-skelformer"],
     ["File name for Google Classroom", "Deep Learning_CS455_Assignment3_21_ViolenceDetection.pdf"],
   ], [55, 45], { size: 18, leftAll: true }));
   c.push(P("Figure E-1. [Screenshot of the Web of Science Master Journal List entry]", { align: AlignmentType.CENTER, para: { spacing: { before: 400, after: 400 } } }));
