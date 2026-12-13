@@ -1,0 +1,358 @@
+%% FuseMamba-Pose manuscript - Springer Nature LaTeX template (sn-jnl.cls)
+%% Compile on Overleaf: upload this file, refs.bib, figures/ and the official sn-jnl.cls + .bst files
+%% from the Springer Nature LaTeX template package (see SUBMISSION_GUIDE.md). Engine: pdfLaTeX, BibTeX.
+\documentclass[pdflatex,sn-mathphys-num]{sn-jnl}
+
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{url}
+
+\raggedbottom
+
+\begin{document}
+
+\title[FuseMamba-Pose for violence and fall detection]{FuseMamba-Pose: Gated Fusion of a VideoMamba RGB Stream and a Skeleton State-Space Stream for Violence and Fall Detection in Surveillance Video}
+
+\author*[1]{\fnm{Muhammad Mudassar} \sur{Hussain}}\email{CORRESPONDING-AUTHOR-EMAIL}
+\author[1]{\fnm{Areej} \sur{Fatima}}
+\author[1]{\fnm{Faria} \sur{Ahmad}}
+
+\affil*[1]{\orgdiv{Department of Computer Science, Faculty of Computing \& AI}, \orgname{Air University}, \orgaddress{\city{Islamabad}, \country{Pakistan}}}
+
+\abstract{\textbf{Purpose:} Recent state-space video models such as FuseMamba-VD reach state-of-the-art accuracy for violence detection, but they use two large RGB branches (154.3\,M parameters, 1{,}912\,GFLOPs per clip) and answer only a binary violent/non-violent question. This work asks whether one of the two RGB branches can be replaced by a light skeleton branch, so that the model becomes small enough to train on a single 8\,GB workstation GPU and can also recognise falls.
+\textbf{Methods:} We propose FuseMamba-Pose. A VideoMamba-Tiny branch reads a person-centred RGB crop in spatial-first order, and a 24-layer Mamba branch reads the tracked 2D skeletons of the four main people in temporal-first order. Gated Class Token Fusion (GCTF) passes the RGB class token into the skeleton branch at every layer, and a three-way head predicts \emph{normal}, \emph{violence} or \emph{fall}. The model is trained on RLVS, SURV, VioPeru and UR Fall with leakage-controlled splits.
+\textbf{Results:} With 10.26\,M parameters (15$\times$ fewer than FuseMamba-VD), FuseMamba-Pose reaches 93.60\% accuracy and 0.932 macro-F1 on 531 held-out clips. Collapsed to the original binary task on the three datasets it shares with FuseMamba-VD, it reaches 93.60\% accuracy (RLVS 97.75\%, SURV 83.33\%, VioPeru 75.00\%), against 99.75\%, 96.67\% and 89.23\% reported for the much larger reference model. Adding RLVS training clips improved test accuracy from 85.50\% to 93.60\% (exact McNemar $p = 6.1\times10^{-7}$), but also raised false alarms on 87 violence look-alike clips from 16.1\% to 29.9\%. The learned fusion gates stayed at $0.50\pm0.005$ throughout training.
+\textbf{Conclusion:} A skeleton branch is a cheap substitute for a second RGB branch on clear footage and adds fall recognition, but the remaining gap on CCTV-style datasets, the look-alike false alarms and the inactive gates show where the design must improve before deployment.}
+
+\keywords{Violence detection, Fall detection, State-space models, VideoMamba, Skeleton-based action recognition, Video surveillance}
+
+\maketitle
+
+%% ------------------------------------------------------------------------------------------------
+\section{Introduction}\label{sec:intro}
+
+Surveillance cameras record far more video than human operators can watch, so fights and falls are often noticed only after the event. Automatic recognition of short clips is therefore an active research problem. It is hard because surveillance video has low resolution, occlusion, crowds, unusual camera angles and changing light, and because many harmless actions---hugging, sport, playing, crowd movement---look like fighting when seen briefly~\cite{cheng2021rwf,senadeera2025fusemamba}.
+
+Recent models fall into three families. 3D convolutional networks such as SlowFast~\cite{feichtenhofer2019slowfast} capture local motion but have a limited receptive field. Video transformers such as Video Swin~\cite{liu2022videoswin} and UniFormerV2~\cite{li2023uniformerv2} model global context, but their cost grows quadratically with the number of tokens. State-space models (SSMs) such as Mamba~\cite{gu2023mamba} and VideoMamba~\cite{li2024videomamba} model long token sequences at linear cost. Building on VideoMamba, FuseMamba-VD~\cite{senadeera2025fusemamba} reads the same video tokens in two orders---spatial-first and temporal-first---in two VideoMamba-Middle branches, and passes the spatial branch's class token into the temporal branch at every layer through Gated Class Token Fusion (GCTF). It reports 95.85\% top-1 accuracy on a leakage-controlled merge of RWF-2000~\cite{cheng2021rwf}, RLVS~\cite{soliman2019rlvs}, SURV~\cite{akti2019surv} and VioPeru~\cite{huillcen2024vioperu}, ahead of the previous best CUE-Net~\cite{senadeera2024cuenet}.
+
+FuseMamba-VD leaves three practical problems open. First, it is heavy: 154.3\,M parameters and 1{,}912\,GFLOPs per 64-frame clip; its reported speed was measured on an NVIDIA H100. Second, its output is binary, so it cannot report other safety events such as a person falling. Third, the two branches see the same RGB pixels, so the second branch adds little information that is robust to lighting and clothing. Human skeletons, which a person detector already provides for cropping, are a compact and appearance-independent description of body geometry that is well suited to both interactions~\cite{su2020spil} and falls.
+
+\textbf{Research problem.} Can the second RGB branch of FuseMamba-VD be replaced by a lightweight skeleton state-space branch, so that the model (i) trains on a single 8\,GB workstation GPU, (ii) keeps competitive violence accuracy on the reference datasets, and (iii) also recognises falls?
+
+\textbf{Contributions.}
+\begin{enumerate}
+\item \emph{FuseMamba-Pose}, a dual-branch SSM that keeps FuseMamba-VD's VideoMamba spatial-first branch and GCTF, but replaces the temporal-first RGB branch with a 24-layer Mamba branch over tracked 2D skeletons and adds a three-class head (normal, violence, fall). It has 10.26\,M parameters, 15$\times$ fewer than FuseMamba-VD.
+\item A leakage-controlled benchmark built from four public datasets (RLVS, SURV, VioPeru, UR Fall~\cite{kwolek2014urfall}), with 87 violence look-alike clips from VioPeru held out as a separate false-alarm test.
+\item An analysis on the same 531 test clips: three-class and paper-style binary metrics, a comparison with the published FuseMamba-VD results, a training-data ablation with an exact McNemar test, an alert-threshold study and a streaming (live-camera-style) comparison with a skeleton-only model. The analysis also reports the negative findings: the GCTF gates did not move away from their initial value, and more training data increased look-alike false alarms.
+\end{enumerate}
+
+The rest of the paper is organised as follows. Section~\ref{sec:related} reviews related work. Section~\ref{sec:method} describes the model. Section~\ref{sec:setup} gives the data and experimental setup. Section~\ref{sec:results} presents the results, and Section~\ref{sec:discussion} discusses strengths, limitations, improvements and ethical aspects. Section~\ref{sec:conclusion} concludes.
+
+%% ------------------------------------------------------------------------------------------------
+\section{Related work}\label{sec:related}
+
+\subsection{RGB violence detection}
+Early learned models combined CNN features with recurrent units; Sudhakaran and Lanz~\cite{sudhakaran2017convlstm} fed frame differences to a convolutional LSTM and evaluated on the Hockey and Movies datasets~\cite{bermejo2011hockey}, which contain sport and film rather than surveillance footage. RWF-2000~\cite{cheng2021rwf} introduced 2{,}000 real surveillance clips and a flow-gated two-stream network, and showed that optical flow helps but is costly to compute. CUE-Net~\cite{senadeera2024cuenet} cropped the region containing the people, used an enhanced UniFormerV2 backbone with efficient additive attention, and became the strongest published model on RWF-2000 and RLVS, at 354\,M parameters and 5{,}906\,GFLOPs.
+
+\subsection{State-space video models}
+Mamba~\cite{gu2023mamba} makes the parameters of a linear state-space recurrence depend on the input (selective scan), which gives transformer-like accuracy at linear cost. Vision Mamba~\cite{zhu2024vim} and VideoMamba~\cite{li2024videomamba} apply bidirectional Mamba blocks to image and video patches, with VideoMamba pre-trained on Kinetics-400~\cite{kay2017kinetics}. FuseMamba-VD~\cite{senadeera2025fusemamba} is, to our knowledge, the first SSM designed for violence detection; its ablation shows that one-way class-token gating from the spatial to the temporal branch performs better than fusing full hidden states.
+
+\subsection{Skeleton-based recognition}
+Skeleton models are compact and robust to appearance. ST-GCN~\cite{yan2018stgcn} models joints as a spatio-temporal graph, and PoseC3D~\cite{duan2022posec3d} stacks joint heatmaps into a 3D volume and showed that 2D poses from a detector can outperform 3D sensor skeletons. For violence, SPIL~\cite{su2020spil} treats the skeletons of all people as a point cloud and learns their interactions. Skeletons alone, however, miss objects and context, and they degrade when the person detector fails in the dark or under occlusion.
+
+\subsection{Datasets and evaluation}
+Weakly labelled datasets such as UCF-Crime~\cite{sultani2018ucfcrime} and XD-Violence~\cite{wu2020xdviolence} label whole videos, not the moments of violence, and are mostly used for anomaly detection. Strongly labelled clip datasets (RWF-2000, RLVS, SURV, VioPeru) are used for clip classification with top-1 accuracy and per-class F1. DVD~\cite{kollias2025dvd} provides frame-level labels on long real-world videos; every model in~\cite{senadeera2025fusemamba} loses about 20 points of accuracy on it, which shows how much trimmed clips overestimate real performance. For falls, UR Fall~\cite{kwolek2014urfall} provides staged falls and daily activities in rooms.
+
+\subsection{Summary and research gap}
+Table~\ref{tab:lit} compares the closest studies. The strongest models (CUE-Net, FuseMamba-VD) are large, RGB-only and binary; skeleton models are small but lose context; no reviewed model combines a state-space RGB stream with a skeleton stream, or handles violence and falls in one network. FuseMamba-Pose targets this gap.
+
+\begin{table*}[t]
+\caption{Comparison of related studies. Parameter and GFLOP figures for SlowFast to FuseMamba-VD are those reported in~\cite{senadeera2025fusemamba} (Table~I) under one shared training pipeline.}\label{tab:lit}
+\footnotesize
+\begin{tabular*}{\textwidth}{@{\extracolsep\fill}p{2.3cm}p{3.6cm}p{2.9cm}p{2.0cm}p{4.4cm}}
+\toprule
+Study & Method & Data & Measures & Main finding \\
+\midrule
+Sudhakaran \& Lanz 2017~\cite{sudhakaran2017convlstm} & CNN + ConvLSTM on frame differences & Hockey, Movies, Violent-Flows & Accuracy & Motion differences help; datasets are not surveillance footage \\
+Cheng et al.\ 2021~\cite{cheng2021rwf} & Flow-gated two-stream 3D CNN & RWF-2000 (new) & Accuracy & Real CCTV benchmark; optical flow is useful but expensive \\
+Su et al.\ 2020~\cite{su2020spil} & Skeleton point-cloud interaction learning & Hockey, Crowd, RWF-2000 & Accuracy & Skeletons alone model fighting interactions well \\
+Duan et al.\ 2022~\cite{duan2022posec3d} & 3D CNN on 2D-pose heatmap volumes & NTU-RGB+D, Kinetics, others & Top-1 & Detector-based 2D poses are robust inputs for actions \\
+Senadeera et al.\ 2024~\cite{senadeera2024cuenet} & Person crop + UniFormerV2 + additive attention & RWF-2000, RLVS & Accuracy & Previous best; 354\,M params, 5{,}906 GFLOPs \\
+Li et al.\ 2024~\cite{li2024videomamba} & Bidirectional Mamba over video patches & Kinetics-400, SSv2, others & Top-1 & Linear-cost video backbone; 74\,M params (M size) \\
+Huillcen Baca et al.\ 2024~\cite{huillcen2024vioperu} & Efficient real-time violence pipeline & VioPeru (new), others & Accuracy & Municipal CCTV data from Peru \\
+Senadeera et al.\ 2025~\cite{senadeera2025fusemamba} & Dual VideoMamba-M + GCTF & RWF+RLVS+SURV+VioPeru; DVD & Top-1, class F1 & 95.85\% combined, 74.13\% DVD; 154.3\,M params, 1{,}912 GFLOPs \\
+Kollias et al.\ 2025~\cite{kollias2025dvd} & Benchmark (frame-level labels) & DVD (new) & Top-1 & Large drop on long, untrimmed real footage \\
+\midrule
+\textbf{This work} & VideoMamba-Ti RGB + skeleton Mamba + GCTF, 3 classes & RLVS, SURV, VioPeru, UR Fall & Acc., macro-F1, class P/R/F1, false-alarm rate & 93.60\% acc.; 10.26\,M params; adds falls \\
+\botrule
+\end{tabular*}
+\end{table*}
+
+%% ------------------------------------------------------------------------------------------------
+\section{Method}\label{sec:method}
+
+Figure~\ref{fig:arch} shows FuseMamba-Pose. Given a clip, a pose detector with a tracker finds the people in each frame. Their union box defines a person-centred RGB crop for the RGB branch, and their keypoints form the input of the skeleton branch. The two branches run in parallel, GCTF connects them at every layer, and a linear head classifies the concatenated class tokens.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig1_architecture.png}
+\caption{FuseMamba-Pose. The RGB branch (VideoMamba-Tiny, spatial-first scan) and the skeleton branch (Mamba, temporal-first scan over each person's trajectory) are linked by Gated Class Token Fusion at every layer; the two final class tokens are concatenated and classified into normal, violence or fall.}\label{fig:arch}
+\end{figure*}
+
+\subsection{Problem definition}
+A clip is $X \in \mathbb{R}^{3\times T\times H\times W}$ with $T=16$ frames. The pose detector returns, for the $K=4$ most important tracked people, $P \in \mathbb{R}^{T\times K\times 17\times 3}$ (COCO-17 keypoints with $x$, $y$ and confidence). The model predicts $y \in \{\text{normal}, \text{violence}, \text{fall}\}$.
+
+\subsection{Selective state-space layer}
+Both branches are stacks of bidirectional Mamba blocks~\cite{gu2023mamba,li2024videomamba}. For an input token sequence $x_t$, a Mamba block runs the discretised recurrence
+\begin{equation}
+h_t = \bar{A}\,h_{t-1} + \bar{B}\,x_t,\qquad y_t = C\,h_t,\qquad \bar{A}=\exp(\Delta A),\quad \bar{B}=(\Delta A)^{-1}(\exp(\Delta A)-I)\,\Delta B,
+\end{equation}
+where $B$, $C$ and the step size $\Delta$ are computed from $x_t$ (selective scan), so each layer decides per token what to keep and what to forget. The scan is run forwards and backwards, so every token sees context on both sides, at a cost linear in the sequence length.
+
+\subsection{RGB branch: spatial-first VideoMamba-Tiny}
+Each frame is cropped to the union of all person boxes with a 15\% margin and resized to $160\times160$. A $1\times16\times16$ patch embedding gives $10\times10$ tokens per frame; with a class (CLS) token and spatial and temporal position embeddings, the tokens are read frame by frame (spatial-first), as in FuseMamba-VD's first branch. The branch is VideoMamba-Tiny (24 layers, $d=192$), initialised from the official Kinetics-400 checkpoint; the position embeddings are resized bicubically from 224 to 160 pixels. The checkpoint loads with no missing or unexpected keys.
+
+\subsection{Skeleton branch: temporal-first pose Mamba}
+Keypoints are normalised by the crop box. Each (person, frame) pair becomes one token built from the 17 joints, each described by $(x, y, \text{conf}, dx, dy)$, where $dx, dy$ are the joint's displacement from the previous frame. A linear layer maps the 85 values to $d=128$. Tokens are ordered person by person, each person's trajectory in time order (temporal-first), so the branch follows how each body moves. The branch has 24 bidirectional Mamba layers and its own CLS token.
+
+\subsection{Gated Class Token Fusion}
+Following~\cite{senadeera2025fusemamba}, before each layer $l>0$ the class token of the receiving branch is replaced by a gated mix with the class token of the sending branch from the previous layer. In FuseMamba-Pose the RGB (spatial) branch sends and the skeleton (temporal) branch receives, so the direction matches FuseMamba-VD's best setting (spatial $\rightarrow$ temporal). Because the branch widths differ, a learned linear projection $W_l\in\mathbb{R}^{128\times192}$ is added:
+\begin{equation}
+\mathrm{CLS}^{\text{pose}}_{l} \leftarrow g_l \odot \mathrm{CLS}^{\text{pose}}_{l} + (1-g_l)\odot W_l\,\mathrm{CLS}^{\text{rgb}}_{l-1},\qquad g_l=\sigma(s_l),\; s_l\in\mathbb{R}^{128}.
+\end{equation}
+The gate parameters $s_l$ start at zero, so every gate starts at $0.5$.
+
+\subsection{Classification head and size}
+The final class tokens are concatenated, $z=[\mathrm{CLS}^{\text{rgb}};\mathrm{CLS}^{\text{pose}}]\in\mathbb{R}^{320}$, passed through dropout ($p=0.5$) and a linear layer to three logits. The model has 10.26\,M parameters (RGB branch 6.9\,M, skeleton branch 3.3\,M, fusion and head the rest), against 154.3\,M for FuseMamba-VD.
+
+%% ------------------------------------------------------------------------------------------------
+\section{Datasets and experimental setup}\label{sec:setup}
+
+\subsection{Datasets}
+We use four public datasets (Table~\ref{tab:data}). RLVS~\cite{soliman2019rlvs}, SURV~\cite{akti2019surv} and VioPeru~\cite{huillcen2024vioperu} provide violent and non-violent clips and are three of the four datasets of FuseMamba-VD's benchmark; UR Fall~\cite{kwolek2014urfall} provides falls and daily activities. RWF-2000 requires a signed request and was not available within the project time, so it is not used. VioPeru's 87 non-violent ``false positive'' clips (hugging, playing, crowds) are kept out of training and form a separate look-alike test set.
+
+\begin{table}[t]
+\caption{Clips per dataset, split and class (normal / violence / fall).}\label{tab:data}
+\footnotesize
+\begin{tabular*}{\columnwidth}{@{\extracolsep\fill}lcccc}
+\toprule
+Dataset & Train & Val & Test & Look-alike \\
+\midrule
+RLVS~\cite{soliman2019rlvs} & 719 / 719 / 0 & 81 / 81 / 0 & 200 / 200 / 0 & -- \\
+SURV~\cite{akti2019surv} & 110 / 108 / 0 & 10 / 12 / 0 & 30 / 30 / 0 & -- \\
+VioPeru~\cite{huillcen2024vioperu} & 100 / 102 / 0 & 12 / 10 / 0 & 28 / 28 / 0 & 87 / 0 / 0 \\
+UR Fall~\cite{kwolek2014urfall} & 37 / 0 / 22 & 3 / 0 / 2 & 9 / 0 / 6 & -- \\
+\midrule
+Total & 966 / 929 / 22 & 106 / 103 / 2 & 267 / 258 / 6 & 87 / 0 / 0 \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\subsection{Pre-processing and leakage control}
+Each dataset's official train/test split is kept, as in~\cite{senadeera2025fusemamba}; 10\% of each training set is held out for validation, grouped by source video or subject. All videos are resampled to at most 15\,fps and resized so that the short side is 256 pixels. Poses are extracted once with YOLOv8s-pose~\cite{jocher2023yolov8} (input 640, confidence 0.25) and tracked with ByteTrack~\cite{zhang2022bytetrack}; in each clip the four tracks with the largest summed box area $\times$ detection confidence over the sampled frames are kept. To detect copies between datasets, eight frames per video are hashed (64-bit dHash), and a cross-dataset pair is flagged when at least three frames match within a Hamming distance of 6; this check found no duplicates. A clip is 16 frames taken with stride 2 at 15\,fps, so each decision covers about 2.1\,s.
+
+\subsection{Training}
+Table~\ref{tab:hparams} lists the settings next to those of FuseMamba-VD. We train with AdamW~\cite{loshchilov2019adamw} and a cosine schedule, a lower learning rate for the pretrained RGB branch than for the new modules, label smoothing 0.1, and a class-balanced sampler (falls are only 1.1\% of the training clips). Training augmentation uses a random window position, a jitter of the crop box, and horizontal flips that also swap left and right joints. The checkpoint with the best validation macro-F1 is kept; at test time the predictions of four temporal views per clip are averaged.
+
+We report two runs with the same model and test set: \emph{run~A}, trained before RLVS was added to the training data (SURV, VioPeru and UR Fall only; gates trained with the new-module learning rate; up to 30 epochs), and \emph{run~B}, our main model, trained on all four datasets with a separate, higher learning rate for the gates (up to 15 epochs). Both stop early when validation macro-F1 does not improve (patience 8 and 5 epochs).
+
+\begin{table}[t]
+\caption{Training settings of FuseMamba-VD~\cite{senadeera2025fusemamba} and of FuseMamba-Pose (run~B).}\label{tab:hparams}
+\footnotesize
+\begin{tabular*}{\columnwidth}{@{\extracolsep\fill}lll}
+\toprule
+Setting & FuseMamba-VD & FuseMamba-Pose \\
+\midrule
+Branches & 2 $\times$ VideoMamba-M (RGB) & VideoMamba-Ti (RGB) + pose Mamba \\
+Parameters & 154.3\,M & 10.26\,M \\
+Input & 64 frames, $224^2$, uniform & 16 frames, $160^2$, 2.1\,s window \\
+Classes & 2 & 3 \\
+Optimiser & AdamW, wd 0.05 & AdamW, wd 0.05 \\
+Learning rate & $1.5\times10^{-5}$, cosine & $3\times10^{-5}$ RGB / $3\times10^{-4}$ new / $3\times10^{-3}$ gates \\
+Epochs (warm-up) & 55 (5) & $\le$15 (2), early stop 5 \\
+Batch size & 16 & 4 $\times$ 4 accumulation = 16 \\
+Dropout / loss & 0.5 / CE & 0.5 / CE, label smoothing 0.1 \\
+Hardware & NVIDIA H100 (speed test) & 1 $\times$ Quadro P4000, 8\,GB \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\subsection{Hardware and implementation}
+All experiments ran on one NVIDIA Quadro P4000 (8\,GB, Pascal) under Windows with PyTorch. The VideoMamba CUDA kernels are not built for Pascal GPUs, so we implemented the selective scan in pure PyTorch, checked it against a step-by-step reference (agreement to $10^{-6}$ for outputs and gradients) and used gradient checkpointing; mixed precision was off. Run~B used at most 2.59\,GB of GPU memory and took about 80\,min per epoch. Code and configurations are public~\cite{ourcode2026}.
+
+\subsection{Evaluation measures}
+We report accuracy, macro-F1, balanced accuracy and per-class precision, recall and F1 for the three classes. To compare with FuseMamba-VD we also collapse the task to violent versus non-violent (normal and fall both count as non-violent) and report top-1 accuracy and the F1 of each class, as in~\cite{senadeera2025fusemamba}. On the look-alike set we report the false-alarm rate, the share of clips predicted as violence or fall. Runs A and B are compared with an exact McNemar test~\cite{mcnemar1947} on per-clip correctness.
+
+%% ------------------------------------------------------------------------------------------------
+\section{Results}\label{sec:results}
+
+\subsection{Three-class results}
+Table~\ref{tab:main} gives the results of both runs on the same 531 test clips. Run~B reaches 93.60\% accuracy and 0.932 macro-F1. Violence recall and precision are both above 92\%, and all six test falls are found. Figure~\ref{fig:cm} shows that almost all errors are confusions between normal and violence (19 normal clips predicted as violence, 14 violent clips predicted as normal); falls are never confused with violence. Run~B is correct on 59 clips that run~A gets wrong, and wrong on 16 that run~A gets right (exact McNemar $p=6.1\times10^{-7}$), so the improvement from adding RLVS training clips is statistically significant.
+
+\begin{table}[t]
+\caption{Three-class results on the 531 test clips (\%). P/R/F1: precision/recall/F1 of each class. Look-alike FA: share of the 87 look-alike clips predicted as violence or fall.}\label{tab:main}
+\footnotesize
+\begin{tabular*}{\columnwidth}{@{\extracolsep\fill}lcc}
+\toprule
+Measure & Run A (no RLVS train) & Run B (main) \\
+\midrule
+Accuracy & 85.50 & \textbf{93.60} \\
+Macro-F1 & 83.72 & \textbf{93.18} \\
+Balanced accuracy & 90.25 & \textbf{95.69} \\
+Normal P / R / F1 & 87.75 / 83.15 / 85.38 & 94.64 / 92.51 / 93.56 \\
+Violence P / R / F1 & 84.01 / 87.60 / 85.77 & 92.78 / 94.57 / 93.67 \\
+Fall P / R / F1 & 66.67 / 100 / 80.00 & 85.71 / 100 / 92.31 \\
+Look-alike FA & \textbf{16.09} & 29.89 \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\columnwidth]{figures/fig2_confusion.png}
+\caption{Confusion matrix of run~B on the 531 test clips (colour: share of each true class).}\label{fig:cm}
+\end{figure}
+
+\subsection{Comparison with the reproduced study}
+Table~\ref{tab:paper} and Figure~\ref{fig:paper} compare the binary results with those published for FuseMamba-VD on the same datasets. On RLVS, which provides most of the training data, FuseMamba-Pose is 2.0 points below the reference model (97.75\% vs 99.75\%). The gap is much larger on the two CCTV datasets: 13.3 points on SURV and 14.2 points on VioPeru. Over the 516 test clips of the three shared datasets, FuseMamba-Pose reaches 93.60\% accuracy with violent and non-violent F1 of 93.67\% and 93.54\%. The reference model's 95.85\% was measured on a different, larger combined test set that includes RWF-2000, so the two totals are not directly comparable; the per-dataset numbers are. Run~A, without RLVS training clips, is more accurate on VioPeru (80.36\% vs 75.00\%), which suggests that the large RLVS training set shifts the model towards its YouTube-style footage.
+
+\begin{table}[t]
+\caption{Binary (violent vs non-violent) top-1 accuracy per dataset (\%). FuseMamba-VD values are as published~\cite{senadeera2025fusemamba}; ours are measured on the same official test splits.}\label{tab:paper}
+\footnotesize
+\begin{tabular*}{\columnwidth}{@{\extracolsep\fill}lcccc}
+\toprule
+Dataset & $n$ & FuseMamba-VD & Run A & Run B \\
+\midrule
+RLVS & 400 & 99.75 & 87.25 & 97.75 \\
+SURV & 60 & 96.67 & 78.33 & 83.33 \\
+VioPeru & 56 & 89.23 & 80.36 & 75.00 \\
+RWF-2000 & -- & 94.50 & -- & -- \\
+\midrule
+3 shared datasets & 516 & -- & 85.47 & 93.60 \\
+Combined (4 datasets) & 915 & 95.85 & -- & -- \\
+\midrule
+Parameters & & 154.3\,M & 10.26\,M & 10.26\,M \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig3_per_dataset.png}
+\caption{Binary accuracy per dataset: published FuseMamba-VD results and our two runs.}\label{fig:paper}
+\end{figure}
+
+\subsection{Training behaviour and the fusion gates}
+Figure~\ref{fig:train} shows run~B's training. Validation macro-F1 peaked at 0.959 in the fifth epoch and training stopped after the tenth. The mean GCTF gate value moved only from 0.502 to 0.497, and in run~A it stayed at 0.500 for 28 epochs. The gates therefore acted as a fixed half-and-half mix of the projected RGB class token and the skeleton class token, rather than as a learned, layer-specific fusion. This differs from FuseMamba-VD, whose ablation credits the learned gating for part of its accuracy.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig4_training.png}
+\caption{Run~B: training loss, validation macro-F1 and mean GCTF gate value per epoch. The dotted line marks the selected checkpoint.}\label{fig:train}
+\end{figure}
+
+\subsection{False alarms on look-alike footage}
+The plain prediction raises a violence or fall label on 26 of the 87 look-alike clips (29.9\%). Table~\ref{tab:thr} and Figure~\ref{fig:thr} show the trade-off when an alert requires the violence probability to exceed a threshold. A threshold of 0.85 keeps 86.4\% violence recall while cutting look-alike false alarms to 8.0\%. The threshold calibrated for zero false alarms on validation and look-alike clips (0.944) removes them completely, but violence recall falls to 38.4\%. Look-alike scenes such as hugs and playful pushing are therefore the main obstacle to an alarm system with few false alarms.
+
+\begin{table}[t]
+\caption{Effect of the violence threshold for run~B (\%). FA: share of non-violent clips above the threshold.}\label{tab:thr}
+\footnotesize
+\begin{tabular*}{\columnwidth}{@{\extracolsep\fill}lccc}
+\toprule
+Threshold & Violence recall & FA, test & FA, look-alikes \\
+\midrule
+0.50 & 94.6 & 6.2 & 29.9 \\
+0.70 & 93.0 & 3.3 & 18.4 \\
+0.85 & 86.4 & 2.2 & 8.0 \\
+0.90 & 80.2 & 1.8 & 5.7 \\
+0.944 (calibrated) & 38.4 & 0.7 & 0.0 \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig5_threshold.png}
+\caption{Violence recall and false-alarm rates of run~B as the violence threshold rises.}\label{fig:thr}
+\end{figure}
+
+\subsection{Streaming evaluation against a skeleton-only baseline}
+Finally, we replayed the test videos as a live stream (a decision every 0.5\,s on the last 2.1\,s, an alarm after the probability, a pose check and a 10\,s cool-down agree, with each model's thresholds calibrated the same way on validation footage) and compared FuseMamba-Pose with SkelFormer, a 1.1\,M-parameter skeleton-only transformer from the same project trained on a larger set of datasets. Table~\ref{tab:stream} shows that FuseMamba-Pose detects more violent events (68.3\% vs 61.3\%) with fewer false violence alarms per hour, while the skeleton-only model detects more falls (67.3\% vs 46.0\%), alarms sooner and raises no alarm on the look-alike videos. The RGB stream therefore helps violence, while FuseMamba-Pose's fall recognition is limited by its 22 training falls.
+
+\begin{table}[t]
+\caption{Streaming evaluation on the same test videos. Events detected / labelled events, median delay from event start, and false alarms per hour of normal footage.}\label{tab:stream}
+\footnotesize
+\begin{tabular*}{\columnwidth}{@{\extracolsep\fill}lcc}
+\toprule
+Measure & FuseMamba-Pose & SkelFormer (pose only) \\
+\midrule
+Violence events detected & \textbf{166/243 (68.3\%)} & 146/238 (61.3\%) \\
+Violence delay (s) & 2.67 & \textbf{2.13} \\
+Violence false alarms / h & \textbf{6.8} & 8.6 \\
+Fall events detected & 23/50 (46.0\%) & \textbf{33/49 (67.3\%)} \\
+Fall delay (s) & 1.63 & \textbf{1.43} \\
+Fall false alarms / h & 10.3 & \textbf{3.4} \\
+Violence alarms on 87 look-alikes & 7 & \textbf{0} \\
+Parameters & 10.26\,M & \textbf{1.1\,M} \\
+\botrule
+\end{tabular*}
+\end{table}
+
+%% ------------------------------------------------------------------------------------------------
+\section{Discussion}\label{sec:discussion}
+
+\subsection{Strengths}
+\begin{itemize}
+\item \textbf{Efficiency.} Replacing one RGB branch by a skeleton branch and using the Tiny backbone reduces the model from 154.3\,M to 10.26\,M parameters. It trains on a single 8\,GB GPU using 2.59\,GB of memory, without the custom CUDA kernels.
+\item \textbf{Accuracy on clear footage.} On RLVS the model is within 2 points of the reference model while being 15$\times$ smaller.
+\item \textbf{More than one event type.} One network recognises both violence and falls; falls are never confused with violence.
+\item \textbf{Careful evaluation.} Official splits, a cross-dataset duplicate check, a held-out look-alike set, a significance test and a streaming evaluation give a fuller picture than clip accuracy alone.
+\end{itemize}
+
+\subsection{Limitations}
+\begin{itemize}
+\item \textbf{Gap on CCTV datasets.} SURV and VioPeru accuracy is 13--14 points below the reference model. Their test sets are small (60 and 56 clips), so these estimates have wide uncertainty, but the gap is consistent.
+\item \textbf{Incomplete benchmark.} Without RWF-2000 and DVD, our totals cannot be compared directly with the published combined (95.85\%) and DVD (74.13\%) results.
+\item \textbf{Inactive fusion.} The GCTF gates did not leave their initial value, so the benefit of learned gating reported for FuseMamba-VD was not reproduced in our setting.
+\item \textbf{Few falls.} 22 training and 6 test falls are too few for a reliable fall estimate; in streaming, only 46\% of fall events were detected.
+\item \textbf{Look-alike false alarms.} Adding RLVS improved accuracy but doubled look-alike false alarms (16.1\%$\rightarrow$29.9\%), and suppressing them by a high threshold costs most of the violence recall.
+\item \textbf{Reduced input and no ablation of the RGB pair.} We use 16 frames at $160^2$ instead of 64 at $224^2$, and the paper's RGB+RGB design at Tiny size and the single-branch baselines were implemented but not trained within the project time, so the contribution of each branch is not yet isolated.
+\item \textbf{Dependence on pose quality.} Both the crop and the skeleton branch depend on the person detector, which fails more often in dark or crowded scenes.
+\end{itemize}
+
+\subsection{Improvements}
+Realistic next steps follow directly from these limitations: (i) add RWF-2000 and evaluate on DVD to complete the comparison; (ii) train the RGB+RGB, RGB-only and pose-only variants on the same data to measure each branch; (iii) re-initialise the gates away from 0.5 or regularise them, and test fusion in both directions; (iv) add fall datasets recorded in rooms (e.g.\ Le2i, CAUCAFall) and more hard negatives (hugging, sport); (v) use longer windows (32 frames) and the CUDA scan on a newer GPU; and (vi) report several random seeds with confidence intervals.
+
+\subsection{Ethical, societal and application considerations}
+Automatic violence and fall detection can shorten the time to help, for example for an older person who falls alone. It also raises concerns. Video surveillance affects privacy; the skeleton branch is a step towards privacy-preserving analysis, but the RGB branch still processes faces. False alarms waste operator attention and can lead to wrongful suspicion, which is why we report look-alike false alarms and threshold trade-offs; missed events are equally serious in safety settings. The public datasets come mostly from YouTube and a few countries, so performance may differ across populations, clothing and camera types; deployment should include local testing, human review of every alert, clear signage and data-protection compliance. The system should support, not replace, human judgement.
+
+%% ------------------------------------------------------------------------------------------------
+\section{Conclusion and future work}\label{sec:conclusion}
+
+We presented FuseMamba-Pose, which keeps the spatial-first VideoMamba branch and Gated Class Token Fusion of FuseMamba-VD but replaces the second RGB branch by a skeleton state-space branch and adds fall recognition. With 10.26\,M parameters it reaches 93.60\% accuracy on 531 test clips and 97.75\% binary accuracy on RLVS, close to the 154.3\,M-parameter reference model, and it trains on a single 8\,GB GPU. The analysis also shows clear weaknesses: a 13--14 point gap on the CCTV datasets SURV and VioPeru, fusion gates that did not learn, few fall examples and false alarms on look-alike scenes. Future work will complete the benchmark with RWF-2000 and DVD, train the branch ablations, revise the gate design, and add room-based fall data and hard negatives.
+
+%% ------------------------------------------------------------------------------------------------
+\backmatter
+
+\bmhead{Acknowledgements}
+We thank the course instructor of Deep Learning (CS-455) at Air University for guidance, and the authors of FuseMamba-VD, VideoMamba and the datasets used here for releasing their code and data.
+
+\section*{Declarations}
+
+\begin{itemize}
+\item \textbf{Funding:} No funding was received for this work.
+\item \textbf{Competing interests:} The authors have no competing interests to declare.
+\item \textbf{Ethics approval and consent to participate:} Not applicable. Only publicly released research datasets were used; no new recordings of people were made.
+\item \textbf{Consent for publication:} Not applicable.
+\item \textbf{Data availability:} RLVS, SURV, VioPeru and UR Fall are available from their original publishers~\cite{soliman2019rlvs,akti2019surv,huillcen2024vioperu,kwolek2014urfall}. Split lists, predictions and evaluation outputs are available in the code repository.
+\item \textbf{Code availability:} \url{https://github.com/Mudassarhussa1998/ActionDetection}~\cite{ourcode2026}.
+\item \textbf{Author contributions:} AUTHOR-CONTRIBUTIONS (e.g.\ M.M.H.: model implementation and training; A.F.: data preparation and evaluation; F.A.: literature review and writing. All authors read and approved the final manuscript.)
+\item \textbf{Use of AI-assisted tools:} AI-TOOLS-STATEMENT (state which tools were used, for which tasks, and that the authors checked all content and take full responsibility for it).
+\end{itemize}
+
+\bibliography{refs}
+
+\end{document}
