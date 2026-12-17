@@ -12,7 +12,7 @@ untouched as the baseline; the better model is used at the end.
 | 4 | SkelFormer: space-time transformer over the 4 main persons, 1.1 M params (`scripts/check_model.py`) | done |
 | 5 | Training (`python -m actv2.train --config configs/model_w32.yaml`): 2 s windows, test segment acc 0.836 | done |
 | 6 | Streaming evaluation vs V1 (`python -m actv2.evaluate`, report `runs/step6/step6_report.md`) | done |
-| 7 | Real-time app: `ANALYZE_VIDEO.bat` / `analyze_video.command`, `CAMERA.bat` / `camera.command` | done |
+| 7 | Real-time app: `ANALYZE_VIDEO.bat` / `analyze_video.command` | done |
 
 Data: V1 videos are read from `../ActionDetection/data/raw` (not copied). New datasets go to `data/raw`.
 
@@ -21,7 +21,6 @@ Data: V1 videos are read from `../ActionDetection/data/raw` (not copied). New da
 
 * **Video**: double-click `ANALYZE_VIDEO.bat` (Windows) or `analyze_video.command` (Mac), choose a video.
   Result window + annotated video in `runs/analyzed/`.
-* **Laptop camera**: `CAMERA.bat` / `camera.command` (q stops). Recording + alerts in `runs/camera/`.
 * Command line: `python -m actv2.realtime --source 0|video.mp4|folder|rtsp://... [--show]`
   (settings: `configs/realtime.yaml`; thresholds from `runs/step6/thresholds.json`).
 

@@ -2,7 +2,7 @@
 
     Windows: double-click ANALYZE_VIDEO.bat        Mac: double-click analyze_video.command
     or:      python analyze_video.py [video]       (no argument -> file dialog)
-    Live laptop camera: CAMERA.bat / camera.command  (= python analyze_video.py --camera [index])
+    Live laptop camera: python analyze_video.py --camera [index]
 
 Shows a live window while it works (press q to stop early), then a summary of the alerts, and opens the
 annotated video. Outputs go to runs/analyzed/<video name>_annotated.mp4 and <video name>_alerts.csv.
@@ -102,7 +102,7 @@ def main() -> None:
     if not (ROOT / "runs" / "skelformer_w32" / "best.pt").exists():
         sys.exit("No trained model at runs/skelformer_w32/best.pt")
 
-    if len(sys.argv) > 1 and sys.argv[1] == "--camera":     # live laptop camera (CAMERA.bat / camera.command)
+    if len(sys.argv) > 1 and sys.argv[1] == "--camera":     # live laptop camera
         cam = sys.argv[2] if len(sys.argv) > 2 else "0"
         out = ROOT / "runs" / "camera"
         out.mkdir(parents=True, exist_ok=True)
